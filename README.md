@@ -95,6 +95,9 @@ angle.
   a 20 × 20 image is painted on a 20 × 20 grid, shown next to the file name. Make the
   image the size of your canvas in blocks first; images over 400 px on a side are
   refused.
+  A free editor in the browser such as [Photopea](https://www.photopea.com/) can help:
+  resize or crop the picture to your canvas size, remove a background and save it as
+  a PNG with transparency (then use **Skip transparent pixels**).
 - **Merge similar colors** and **Strength** (1–20, default 4) — every color means one
   more color entry in the game, so fewer colors paint faster. The label shows how many
   colors are left (for example `2,175 → 681 colors`). Each merged group is painted with
