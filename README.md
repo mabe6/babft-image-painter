@@ -5,14 +5,31 @@ It uses only ordinary, visible mouse and keyboard input — the same clicks and 
 presses a player makes. It does not read or change the game's memory and uses no
 exploits.
 
+## Features
+
+- **Paints any image** (PNG, JPG, BMP, GIF, WebP, TIFF) onto the BABFT canvas, one image pixel per block, up to 400 × 400.
+- **Self-tuning speed.** It learns how fast your game takes input (any FPS), saves it, keeps trying a little faster and slows down at once when cells are missed. It prefers the shortest total time, even with a few extra repairs.
+- **Checks its own work.** After each color it reads the canvas, repairs missed cells (up to 3 rounds) and does a final full check. Cells it could not fix are listed in `state/paint_check.json`.
+- **Resumes after a pause or a crash.** Progress is saved after every color; F6 pauses and resumes, and a closed painter continues where it stopped.
+- **Fewer colors, faster painting.** Optional merging of similar colors with a strength setting, using real colors from your image.
+- **Fewer retypes.** Colors are ordered so that neighbouring colors share R, G or B values.
+- **Handles transparency** with a color you choose.
+- **Grid preview (F8)** shows the canvas outline and the color of every click target over Roblox, without clicking.
+- **Safe to stop.** F7 stops, a push of the mouse into any screen corner stops at once, and switching to another window pauses.
+- **Follows a moved Roblox window** and warns when the window was resized or the points are no longer valid.
+- **Progress overlay** with percentage and estimated time left.
+- **Detailed rotating log** for troubleshooting, kept local on your PC.
+
 ## Requirements
 
 - Windows 10 or 11.
 - Roblox in a window or a borderless window. Any FPS works: the painter learns how
   fast your game can take input.
-- Python 3.10 or newer from [python.org](https://www.python.org/downloads/) (with
-  the `py` launcher), or the single `BABFT_Image_Painter.exe` built as described below.
-- One library: Pillow. `run.bat` installs it for you.
+- Either the ready-made **`BABFT_Image_Painter.exe`** from the
+  [Releases](https://github.com/mabe6/babft-image-painter/releases) page (no Python needed;
+  Windows may show a SmartScreen warning because the file is not code-signed),
+- or Python 3.10 or newer from [python.org](https://www.python.org/downloads/) (with
+  the `py` launcher) and the library Pillow, which `run.bat` installs for you.
 
 ## Start
 
@@ -146,6 +163,43 @@ so nothing may cover the canvas).
 
 The checks compare pixels on your screen; they cannot see what the game server saved.
 Shadows, a moving camera, or something covering the canvas can cause false alarms.
+
+## Window reference
+
+Everything in the painter window, top to bottom.
+
+**Calibrate**
+
+| Item | What it does |
+|---|---|
+| Canvas corners: Top-left, Top-right, Bottom-right, Bottom-left | Shows each corner point (`—` until set). |
+| Color panel: R field, G field, B field, Color preview | Shows where the painter types the color and reads it back. |
+| **Set** (next to each point) | Sets or redoes that one point. |
+| **Calibrate missing points — F5** | Walks you through every point that is not set; becomes **Recalibrate all points** when all are set. |
+| **Read color preview** | Reads the preview pixel so you can check it. |
+| **Fine-tune corners (px)** | Shows X and Y boxes per corner to nudge the grid by whole pixels. |
+
+**Image**
+
+| Item | What it does |
+|---|---|
+| **Select image…** | Opens a picture. The file name and the grid size (for example 80 × 80) appear next to it. |
+| **Merge similar colors** | Reduces the number of colors; the label shows how many are left. |
+| **Strength** | 1–20, default 4. Higher is faster, lower is closer to the original. Active only when merging is on. |
+| **Transparent areas** + **Change…** | The color painted where the image is transparent (white by default). |
+
+**Paint**
+
+| Item | What it does |
+|---|---|
+| **Speed** line | Shows the learned pace, or *not learned yet — the first run learns it*. |
+| **Relearn** | Forgets the learned speed. Use after changing FPS or PC. |
+| **Start / Resume — F6** | Starts painting; becomes **Pause — F6** while it runs. |
+| **Preview grid — F8** | Draws the grid preview over Roblox. |
+| Status line | What the painter is doing, the last result, and the run times. |
+| Hint line | The next step, and the hotkeys: F5 calibrate, F6 start or pause, F7 stop, F8 grid. |
+
+Buttons that would disturb a running paint are disabled while it runs.
 
 ## Files
 
