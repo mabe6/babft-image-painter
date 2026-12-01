@@ -1,0 +1,21 @@
+# Per-user data: never commit
+state/
+logs/
+backups/
+Claude outputs/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build output
+build/
+dist/
+*.spec
+*.exe
+*.zip
+
+# Local leftovers
+*.png
+old_musicnote.py

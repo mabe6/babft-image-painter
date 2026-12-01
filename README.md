@@ -1,2 +1,187 @@
-# babft-image-painter
-Python/Tkinter tool that paints images onto the Build A Boat For Treasure canvas in Roblox, with self-tuning speed.
+# BABFT Image Painter
+
+Paints a picture onto a canvas in Roblox **Build A Boat For Treasure**, block by block.
+It uses only ordinary, visible mouse and keyboard input — the same clicks and key
+presses a player makes. It does not read or change the game's memory and uses no
+exploits.
+
+## Requirements
+
+- Windows 10 or 11.
+- Roblox in a window or a borderless window. Any FPS works: the painter learns how
+  fast your game can take input.
+- Python 3.10 or newer from [python.org](https://www.python.org/downloads/) (with
+  the `py` launcher), or the single `BABFT_Image_Painter.exe` built as described below.
+- One library: Pillow. `run.bat` installs it for you.
+
+## Start
+
+Double-click **`run.bat`** in the `babft_image_painter` folder. The first time it
+installs Pillow, then it opens the painter.
+
+Or, in a terminal opened in the folder that *contains* `babft_image_painter`:
+
+```powershell
+py -m pip install -r babft_image_painter\requirements.txt
+py -m babft_image_painter.app
+```
+
+The window has three sections. Do them in order; the grey line at the
+bottom always says what comes next.
+
+## 1 Calibrate
+
+In Roblox, stand where you can see the whole canvas, equip the paint tool and open its
+color panel. Then click **Calibrate missing points — F5**, switch to Roblox, and for
+each prompt put the mouse on the point and press **F5** (the position is taken when
+you release the key). The overlay in a screen corner shows which point is next:
+
+1. the outer edge of the canvas **top-left** corner,
+2. the outer edge of the **top-right** corner,
+3. the outer edge of the **bottom-right** corner,
+4. the outer edge of the **bottom-left** corner,
+5. the center of the **R** field,
+6. the center of the **G** field,
+7. the center of the **B** field,
+8. the center of the **color preview** — a flat part of it, away from its border.
+
+F7 cancels. Four separate corners also handle a camera that looks at the canvas at an
+angle.
+
+- **Set** redoes one point. Once everything is set, the big button becomes
+  **Recalibrate all points**.
+- **Read color preview** reads the preview pixel. Type a known color in the game (for
+  example 255, 0, 0) and check that it reads about the same.
+- **Fine-tune corners (px)** nudges each corner by whole pixels when the grid preview
+  (F8) is slightly off.
+- **Moving the Roblox window is fine.** When you calibrate with Roblox focused, the
+  painter remembers where its window was and shifts the points when you move it.
+  **Resizing** the window, zooming or moving the camera moves the canvas inside the
+  window: calibrate again.
+
+## 2 Image
+
+- **Select image…** — PNG, JPG, BMP, GIF, WebP or TIFF. One image pixel is one block:
+  a 20 × 20 image is painted on a 20 × 20 grid, shown next to the file name. Make the
+  image the size of your canvas in blocks first; images over 400 px on a side are
+  refused.
+- **Merge similar colors** and **Strength** (1–20, default 4) — every color means one
+  more color entry in the game, so fewer colors paint faster. The label shows how many
+  colors are left (for example `2,175 → 681 colors`). Each merged group is painted with
+  a real color from the image, the one that represents the group best, never a washed-out
+  average. Your image file is not changed. Higher strength is faster, lower is closer to
+  the original.
+- **Transparent areas** — the color painted where the image is transparent (white by
+  default).
+
+Changing the grid or the merge settings starts the painting from the beginning.
+
+## 3 Paint
+
+1. In Roblox: equip the paint tool and open its color panel. Keep the panel open the
+   whole time — the painter types into its R, G and B fields.
+2. Press **F6** in Roblox.
+3. Leave the mouse and keyboard alone. The progress overlay sits in a screen corner,
+   away from the canvas and the color panel. It shows the percentage done and, after
+   the first strokes, an estimate of the time left at the pace of the current run.
+
+- **F6** pauses after the current stroke; F6 again resumes where it stopped. While
+  paused, the overlay counts only the cells already checked right.
+- **F7** stops. The next start begins from the first cell, but cells that already look
+  right are skipped.
+- **To stop at once, push the mouse into any corner of the screen.** Switching to
+  another window also pauses.
+- You can close the painter while it is paused; the next start continues.
+
+**Speed.** The painter learns how fast your game can take input — the drag speed in
+milliseconds per pixel, the click length and the wait while typing a color — and
+shows it on the *Speed* line. The first run starts at a safe 3 ms/px and speeds up
+after every clean color until cells start to be missed, then settles just below
+that. The result is saved together with the limit it found. Later runs try a little
+faster now and then and slow down as soon as cells are missed. A miss at a speed that
+already worked is treated as lag: the painter slows down for one color and goes
+straight back, so short lags don't make it slower for good. If the game stays slower,
+a new limit is set within a few colors; if it gets faster, the old limit is dropped.
+Typical results: 60 FPS ≈ 2.8 ms/px, 144 FPS ≈ 1.8 ms/px, 240 FPS ≈ 0.9 ms/px.
+Every wait is kept while the time it saves is worth more than the checks it
+makes work: the painter measures what one repaired cell costs (about 55 ms
+here) and compares it with the milliseconds a shorter wait saves on every
+cell that waits it. So a run with a few more repaired cells but a shorter
+total is preferred to a spotless slow one.
+The click on a single cell never goes below one game step (~16.7 ms, Roblox's
+own input step whatever your FPS): a shorter one is dropped or picked up a
+frame late, and then the next stroke's press lands at the wrong place — at
+12 ms a tenth of the stroke starts missed, at 6 ms a fifth, while the single
+cells themselves were fine, so the cost lands where the knob cannot see it. Each wait is learned from the cells that wait it — a stroke's
+first cell from the jump hold, a single cell from the click.
+**Relearn** forgets the saved values: press it after changing your FPS or moving to
+another PC, so the first run searches again quickly. When a run finishes, the status
+line shows how long painting, typing colors and the checks took.
+
+**Preview grid — F8** draws over Roblox the canvas outline, a dot on every click
+target in the color it will get, and a green frame on the first cell. It never clicks
+or takes focus, and it hides itself when painting starts (the painter reads the screen,
+so nothing may cover the canvas).
+
+## What happens during a run
+
+1. Colors are put in an order where the next color shares as many R, G, B values as
+   possible with the previous one, so fewer fields have to be retyped.
+2. The canvas is read twice; cells that already show their color are skipped.
+3. For each color the painter types R, G and B (End, Backspace ×4, Delete ×3, the
+   digits, Enter) and reads the color preview. A wrong channel is typed again. If the
+   preview is still wrong after 5 tries, the run **pauses** with a message; fix the
+   panel or the points and press F6.
+4. The game shows colors a little differently than they are typed (lighting, color
+   correction). The painter paints each color once on the top-left cell, reads how it
+   looks, and uses that look for all checks.
+5. Strokes: rows go left → right, then right → left, holding the button across cells
+   of the same color. A stroke may run over one or two cells of a color that is painted
+   later, which saves a release and a jump.
+6. After each color, every cell of that color is read; missed cells are painted again
+   (up to 3 rounds).
+7. At the end the whole canvas is read once more and cells that changed since their
+   color was checked get one more repair round. Cells that still look wrong are listed
+   in `state/paint_check.json` and shown as a warning.
+
+The checks compare pixels on your screen; they cannot see what the game server saved.
+Shadows, a moving camera, or something covering the canvas can cause false alarms.
+
+## Files
+
+- `state/movement_state.json` — calibration, settings, progress, learned speed and
+  measured colors. Saved after every color, so a crash repeats at most one color.
+- `state/paint_check.json` — cells the final check could not fix.
+- `logs/painter.log` — a detailed log with timings for every color and every speed
+  change. It is rotated so it never grows without limit.
+
+When you use the exe, `state` and `logs` are created next to the exe.
+
+## Troubleshooting
+
+| Message or problem | What to do |
+|---|---|
+| *Switch to Roblox and press F6 there to start* | F6 starts only while Roblox has focus. |
+| *Calibrate first (1) — missing: …* | Set the listed points with F5. |
+| *The Roblox window changed size since calibration* | Restore the window size, or **Recalibrate all points**. |
+| *Canvas calibration falls outside the Roblox window* | The window got smaller or the points are old: calibrate again. |
+| *Paused — color … could not be set* | The color panel was closed, or the R, G, B or preview point is off. Fix it and press F6. |
+| *Cells share screen positions* | The cells are smaller than a screen pixel: zoom in, bring the camera closer, or use a smaller grid, then calibrate again. |
+| Many missed cells in the first colors | Normal while the speed is learned; repairs fix them. If it keeps happening, press **Relearn**. |
+| Paint lands next to the cells | Check with F8 and use **Fine-tune corners**. Turn Shift Lock off — it pulls the mouse to the center. Keep the camera still. |
+
+## Build the exe
+
+Run `build_exe.bat`. It installs PyInstaller and writes
+`dist\BABFT_Image_Painter.exe`, a single file you can give to other players.
+
+## Tests
+
+From the folder that contains `babft_image_painter`:
+
+```powershell
+py -m unittest discover -s babft_image_painter\tests -t .
+```
+
+On Windows a few tests briefly click a test window and press F5 and F7; don't run
+them while Roblox has focus.
