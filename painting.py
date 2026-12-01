@@ -1990,12 +1990,16 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                           for index in chunk]
                 pixels = list(backend.read_cells(points, 0))
                 for index, point, pixel in zip(chunk, points, pixels):
-                    if (index in found or index in prepaint_good
+                    if (index in prepaint_good
                             or not _within(pixel, baseline[index], color_tolerance)):
                         continue
-                    if clean(index) and nearest_cell(index, point) == index:
-                        found[index] = point
-        return found
+                    if (clean(index) and nearest_cell(index, point) == index
+                            and _strictly_inside_polygon(point, list(rectangle))):
+                        found.setdefault(index, []).append(point)
+        # One bare corner can be the cell next door; two agreeing mean this cell.
+        return {index: (round(sum(x for x, _ in points) / len(points)),
+                        round(sum(y for _, y in points) / len(points)))
+                for index, points in found.items() if len(points) >= 2}
 
     def audit_run():
         """One full scan after the last colour; reports, never repaints.
