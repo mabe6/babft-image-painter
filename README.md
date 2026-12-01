@@ -13,7 +13,8 @@ exploits.
 - **Resumes after a pause or a crash.** Progress is saved after every color; F6 pauses and resumes, and a closed painter continues where it stopped.
 - **Fewer colors, faster painting.** Optional merging of similar colors with a strength setting, using real colors from your image.
 - **Fewer retypes.** Colors are ordered so that neighbouring colors share R, G or B values.
-- **Handles transparency two ways.** Either transparent areas get a color you choose, or *Skip transparent pixels* leaves them unpainted (fewer cells, faster) once they are at least the percentage you set transparent.
+- **Transparent areas** get a color you choose, with soft edges blended into it.
+- **Skip transparent pixels** (new). Leave transparent cells unpainted instead of filling them: fewer cells and colors, so faster, and the canvas keeps whatever was there. You set how transparent a pixel must be (default 100 %, fully transparent) to be skipped.
 - **Grid preview (F8)** shows the canvas outline and the color of every click target over Roblox, without clicking.
 - **Safe to stop.** F7 stops, a push of the mouse into any screen corner stops at once, and switching to another window pauses.
 - **Follows a moved Roblox window** and warns when the window was resized or the points are no longer valid.
@@ -102,14 +103,25 @@ angle.
   the original.
 - **Transparent areas** — the color painted where the image is transparent (white by
   default). Slightly transparent pixels are blended with this color.
-- **Skip transparent pixels** and **from … % transparent** — leave transparent cells
-  unpainted instead of filling them: whatever is on the canvas there stays. Cells at least
-  the given percentage transparent are skipped; **100** (default) skips only fully
-  transparent cells, **50** also skips the half-transparent ones. The rest is painted,
-  blended with the transparent-areas color as before. While this is on, **Transparent
-  areas** is greyed out, and the preview (F8) draws no dot on skipped cells. The count of
-  skipped cells is shown next to the image name. The **top-left cell is always painted**,
-  because the painter measures each color on it.
+
+### Skip transparent pixels
+
+Tick **Skip transparent pixels** to leave transparent cells unpainted instead of filling
+them. Whatever is on the canvas there stays, and the painter has fewer cells and fewer
+colors to do, so a logo or sprite with an empty background paints much faster.
+
+- **from … % transparent** (1–100, default **100**) decides which cells are skipped:
+  100 skips only fully transparent cells, 50 also skips the half-transparent ones.
+  Cells that are less transparent are painted, blended with the transparent-areas color
+  as before.
+- While the box is ticked, **Transparent areas** is greyed out ("not used"), because no
+  fill color is needed.
+- The number of skipped cells is shown next to the image name, for example
+  `logo.png · 80 × 80 · 5,912 skipped`. The preview (F8) draws no dot on skipped cells.
+- Skipped cells count as done, are not checked or repaired, and resuming a paused run keeps
+  working the same way.
+- The **top-left cell is always painted**, because the painter measures each color on it.
+  If that pixel is transparent it gets the transparent-areas color.
 
 Changing the grid, the merge settings or the transparency settings starts the painting from the beginning.
 
