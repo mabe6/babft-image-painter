@@ -184,11 +184,11 @@ def make_state(width, height, swatch=(5, 5)):
     return state
 
 
-def run(image, state, backend):
+def run(image, state, backend, skip=()):
     events = queue.Queue()
     with tempfile.TemporaryDirectory() as folder:
         run_paint(state, image, backend, threading.Event(), events,
-                  Path(folder) / "state.json")
+                  Path(folder) / "state.json", skip=skip)
     drained = []
     while not events.empty():
         drained.append(events.get_nowait())
@@ -1666,6 +1666,48 @@ class PaintRunTests(unittest.TestCase):
         self.assertEqual(state["status"], "paused")
         self.assertEqual(backend.colors, [])
         self.assertEqual(backend.painted, {})
+
+
+class SkipTransparentTests(unittest.TestCase):
+    RED, GREEN = (210, 20, 20), (20, 210, 20)
+
+    @staticmethod
+    def points(count):
+        quad = ((0, 0), (count * 10, 0), (count * 10, 10), (0, 10))
+        return [map_pixel_center(quad, x, 0, count, 1) for x in range(count)]
+
+    def test_skipped_cells_are_never_touched_and_the_run_finishes_clean(self):
+        image = stripe_image([self.RED, self.GREEN, self.GREEN, self.RED])
+        backend = FakeBackend()
+        events = run(image, make_state(4, 1), backend, skip={1, 2})
+        points = self.points(4)
+        self.assertEqual(backend.painted.get(points[0]), self.RED)
+        self.assertEqual(backend.painted.get(points[3]), self.RED)
+        self.assertNotIn(points[1], backend.painted)
+        self.assertNotIn(points[2], backend.painted)
+        self.assertNotIn(self.GREEN, backend.colors)
+        finished = [event for event in events if event["type"] == "finished"]
+        self.assertEqual(len(finished), 1)
+        self.assertEqual(len(finished[0]["audit"]["remaining"]), 0)
+
+    def test_the_top_left_cell_is_always_painted(self):
+        image = stripe_image([self.RED, self.GREEN])
+        backend = FakeBackend()
+        run(image, make_state(2, 1), backend, skip={0, 1})
+        points = self.points(2)
+        self.assertEqual(backend.painted.get(points[0]), self.RED)
+        self.assertNotIn(points[1], backend.painted)
+
+    def test_a_resume_counts_skipped_cells_as_done(self):
+        image = stripe_image([self.RED, self.GREEN, self.GREEN, self.RED])
+        backend = FakeBackend()
+        state = make_state(4, 1)
+        run(image, state, backend, skip={1, 2})
+        again = FakeBackend()
+        again.painted = dict(backend.painted)
+        events = run(image, make_state(4, 1), again, skip={1, 2})
+        self.assertEqual(again.colors, [])
+        self.assertEqual([e for e in events if e["type"] == "finished"][0]["index"], 4)
 
 
 class HeldButtonColorAuditTests(unittest.TestCase):

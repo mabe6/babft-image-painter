@@ -191,5 +191,24 @@ class LogSettingTests(unittest.TestCase):
             self.assertIs(load_state(path)[0]["log_enabled"], True)
 
 
+class SkipSettingTests(unittest.TestCase):
+    def test_skipping_is_off_at_100_percent_by_default_and_bad_values_are_reset(self):
+        state = default_state()
+        self.assertEqual((state["skip_transparent"], state["skip_transparent_percent"]),
+                         (False, 100))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            state.update(skip_transparent="yes", skip_transparent_percent=250)
+            save_state(path, state)
+            loaded = load_state(path)[0]
+            self.assertEqual((loaded["skip_transparent"], loaded["skip_transparent_percent"]),
+                             (False, 100))
+            state.update(skip_transparent=True, skip_transparent_percent=40)
+            save_state(path, state)
+            loaded = load_state(path)[0]
+            self.assertEqual((loaded["skip_transparent"], loaded["skip_transparent_percent"]),
+                             (True, 40))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -110,7 +110,8 @@ class GridOverlay:
         self.visible = False
         self.hwnd = None
 
-    def show(self, rectangle, columns, rows, image=None, background=(255, 255, 255)):
+    def show(self, rectangle, columns, rows, image=None, background=(255, 255, 255),
+             skip=frozenset()):
         try:
             layout = preview_layout(rectangle, columns, rows)
         except (TypeError, IndexError, OverflowError, ZeroDivisionError) as exc:
@@ -125,7 +126,7 @@ class GridOverlay:
 
         self.canvas.configure(width=width, height=height)
         self.canvas.delete("all")
-        self._draw(layout, origin_x, origin_y, columns, rows, image, background)
+        self._draw(layout, origin_x, origin_y, columns, rows, image, background, skip)
 
         self.window.geometry(f"{width}x{height}{origin_x:+d}{origin_y:+d}")
         if not self.visible:
@@ -145,7 +146,7 @@ class GridOverlay:
             show_without_activation(self.hwnd)
         return layout
 
-    def _draw(self, layout, origin_x, origin_y, columns, rows, image, background):
+    def _draw(self, layout, origin_x, origin_y, columns, rows, image, background, skip=frozenset()):
         canvas = self.canvas
         xs, ys = layout["x_centers"], layout["y_centers"]
         vertical_lines = [
@@ -197,6 +198,8 @@ class GridOverlay:
             radius = 2 if min(cell_w, cell_h) >= 10 else 1
             for row in range(rows):
                 for column, (x, y) in enumerate(layout["points"][row]):
+                    if row * columns + column in skip:
+                        continue  # not painted: no dot
                     local_x, local_y = x - origin_x, y - origin_y
                     fill = "#ff2d55"
                     if image is not None:

@@ -13,7 +13,7 @@ exploits.
 - **Resumes after a pause or a crash.** Progress is saved after every color; F6 pauses and resumes, and a closed painter continues where it stopped.
 - **Fewer colors, faster painting.** Optional merging of similar colors with a strength setting, using real colors from your image.
 - **Fewer retypes.** Colors are ordered so that neighbouring colors share R, G or B values.
-- **Handles transparency** with a color you choose.
+- **Handles transparency two ways.** Either transparent areas get a color you choose, or *Skip transparent pixels* leaves them unpainted (fewer cells, faster) once they are at least the percentage you set transparent.
 - **Grid preview (F8)** shows the canvas outline and the color of every click target over Roblox, without clicking.
 - **Safe to stop.** F7 stops, a push of the mouse into any screen corner stops at once, and switching to another window pauses.
 - **Follows a moved Roblox window** and warns when the window was resized or the points are no longer valid.
@@ -90,9 +90,17 @@ angle.
   average. Your image file is not changed. Higher strength is faster, lower is closer to
   the original.
 - **Transparent areas** — the color painted where the image is transparent (white by
-  default).
+  default). Slightly transparent pixels are blended with this color.
+- **Skip transparent pixels** and **from … % transparent** — leave transparent cells
+  unpainted instead of filling them: whatever is on the canvas there stays. Cells at least
+  the given percentage transparent are skipped; **100** (default) skips only fully
+  transparent cells, **50** also skips the half-transparent ones. The rest is painted,
+  blended with the transparent-areas color as before. While this is on, **Transparent
+  areas** is greyed out, and the preview (F8) draws no dot on skipped cells. The count of
+  skipped cells is shown next to the box. The **top-left cell is always painted**,
+  because the painter measures each color on it.
 
-Changing the grid or the merge settings starts the painting from the beginning.
+Changing the grid, the merge settings or the transparency settings starts the painting from the beginning.
 
 ## 3 Paint
 
@@ -187,7 +195,9 @@ Everything in the painter window, top to bottom.
 | **Select image…** | Opens a picture. The file name and the grid size (for example 80 × 80) appear next to it. |
 | **Merge similar colors** | Reduces the number of colors; the label shows how many are left. |
 | **Strength** | 1–20, default 4. Higher is faster, lower is closer to the original. Active only when merging is on. |
-| **Transparent areas** + **Change…** | The color painted where the image is transparent (white by default). |
+| **Skip transparent pixels** | Leaves transparent cells unpainted; shows how many cells are skipped. |
+| **from … % transparent** | 1–100, default 100 (fully transparent only). Active only when skipping is on. |
+| **Transparent areas** + **Change…** | The color painted where the image is transparent (white by default); greyed out while skipping. |
 
 **Paint**
 

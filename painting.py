@@ -1230,8 +1230,11 @@ def _write_audit(checkpoint_path, state, summary, color=None):
 
 def run_paint(state: dict, image, backend, stop_requested: threading.Event,
               events: queue.Queue, checkpoint_path: Path,
-              sleep: Callable[[float], None] = time.sleep) -> None:
+              sleep: Callable[[float], None] = time.sleep, skip=frozenset()) -> None:
     """Paint ``image`` on the calibrated canvas, audit it and save progress.
+
+    ``skip`` lists cells that are left unpainted (transparent ones); they count
+    as done. Cell 0 is always painted: it is the colour probe cell.
 
     Only the worker owns this state snapshot. Interrupted cells are retried on
     resume. ``state["paint_settings"]`` may override the built-in values
@@ -1240,6 +1243,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
     rectangle = validate_calibration(state, image.size)
     width, height = image.size
     total = width * height
+    unpainted = frozenset(int(index) for index in skip if 0 < int(index) < total)
     settings = state.get("paint_settings") or {}
     fields = tuple(tuple(p) for p in state["rgb_fields"])
     swatch = tuple(state["rgb_swatch"]) if state.get("rgb_swatch") else None
@@ -1969,7 +1973,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 raise PaintInterrupted(
                     f"Incomplete full scan: expected {len(chunk)}, received {len(pixels)}")
             samples.extend((index, pixel, intended[index])
-                           for index, pixel in zip(chunk, pixels))
+                           for index, pixel in zip(chunk, pixels) if index not in unpainted)
             events.put({"type": "audit_progress",
                         "checked": min(total, start + AUDIT_PROGRESS_EVERY),
                         "total": total, "round": 1})
@@ -2113,7 +2117,9 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         probe_color(color)
 
     baseline = None
-    groups = color_groups(image, background)
+    groups = [(color, [index for index in indices if index not in unpainted])
+              for color, indices in color_groups(image, background)]
+    groups = [group for group in groups if group[1]]
     paint_groups = groups
     intended = [None] * total
     for color, indices in groups:
@@ -2174,11 +2180,13 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             # cell 0 is the probe cell, judged after the last probe.
             prepaint_good = {
                 index for index in range(total)
-                if intended[index] not in pending_probe
-                and not (probing and index == 0)
-                and looks_done(index, baseline[index])
+                if index in unpainted or (
+                    intended[index] not in pending_probe
+                    and not (probing and index == 0)
+                    and looks_done(index, baseline[index]))
             }
-            verified_look.update({index: tuple(baseline[index]) for index in prepaint_good})
+            verified_look.update({index: tuple(baseline[index]) for index in prepaint_good
+                                  if index not in unpainted})
             prepaint_complete = True
             probe["before"] = baseline[0]
         if painted:

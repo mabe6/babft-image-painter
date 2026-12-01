@@ -16,7 +16,7 @@ from . import __version__
 from .checkpoint import CORNERS, MERGE_STRENGTH_MAX, load_state, save_state
 from .controls import CALIBRATION_POINTS, CalibrationSession, HotkeyBridge, point_label
 from .geometry import offset_quad
-from .image_data import prepare_image
+from .image_data import prepare_image, transparent_cells
 from .logging_config import get_logger, set_file_logging, setup_logging
 from .overlay import GridOverlay, ProgressOverlay
 from .painting import DesktopBackend, run_paint, validate_calibration
@@ -80,6 +80,7 @@ class PainterApp:
         self.overlay_refreshed = 0.0  # when the timer last redrew it
         self.poll_job = None
         self._prepared_cache = None
+        self._skip_cache = None
         self._source_size_cache = None
         self._updating = False
 
@@ -224,16 +225,34 @@ class PainterApp:
         ttk.Label(merge, textvariable=self.colors_var, foreground=GREY).pack(
             side="left", padx=(2 * self.GAP, 0))
 
+        skip = ttk.Frame(box)
+        skip.grid(row=3, column=0, sticky="ew", pady=(self.GAP, 0))
+        self.skip_var = tk.BooleanVar()
+        check = ttk.Checkbutton(skip, text="Skip transparent pixels", variable=self.skip_var,
+                                command=self._commit_skip)
+        check.pack(side="left")
+        self.config_widgets.append(check)
+        ttk.Label(skip, text="from").pack(side="left", padx=(2 * self.GAP, 4))
+        self.skip_percent_var = tk.StringVar()
+        self.skip_spin = self._spinbox(skip, self.skip_percent_var, 1, 100,
+                                       self._commit_skip, width=4)
+        self.skip_spin.pack(side="left")
+        ttk.Label(skip, text="% transparent").pack(side="left", padx=(4, 0))
+        self.skip_count_var = tk.StringVar()
+        ttk.Label(skip, textvariable=self.skip_count_var, foreground=GREY).pack(
+            side="left", padx=(2 * self.GAP, 0))
+
         fill = ttk.Frame(box)
-        fill.grid(row=3, column=0, sticky="ew", pady=(self.GAP, 0))
+        fill.grid(row=4, column=0, sticky="ew", pady=(self.GAP, 0))
         ttk.Label(fill, text="Transparent areas").pack(side="left")
         self.background_swatch = tk.Label(fill, width=3, relief="solid", bd=1)
         self.background_swatch.pack(side="left", padx=(self.GAP, 4), ipady=1)
         self.background_var = tk.StringVar()
         ttk.Label(fill, textvariable=self.background_var, foreground=GREY).pack(side="left")
-        button = ttk.Button(fill, text="Change…", command=self._choose_background)
-        button.pack(side="right")
-        self.config_widgets.append(button)
+        self.background_button = ttk.Button(fill, text="Change…",
+                                            command=self._choose_background)
+        self.background_button.pack(side="right")
+        self.config_widgets.append(self.background_button)
 
     def _build_paint(self, box):
         speed = ttk.Frame(box)
@@ -285,6 +304,8 @@ class PainterApp:
                     variable.set(str(self.state["corner_offsets"][corner][axis]))
             self.merge_var.set(self.state["merge_colors"])
             self.strength_var.set(str(self.state["merge_strength"]))
+            self.skip_var.set(self.state["skip_transparent"])
+            self.skip_percent_var.set(str(self.state["skip_transparent_percent"]))
         finally:
             self._updating = False
         self.calibrate_button.configure(
@@ -331,6 +352,11 @@ class PainterApp:
     def _sync_strength(self, running=False):
         enabled = self.state["merge_colors"] and not running
         self.strength_spin.configure(state="normal" if enabled else "disabled")
+        skipping = self.state["skip_transparent"]
+        self.skip_spin.configure(state="normal" if skipping and not running else "disabled")
+        # Skipped pixels are not painted, so their fill color is not used.
+        self.background_button.configure(
+            state="normal" if not skipping and not running else "disabled")
 
     def _match_grid_to_image(self):
         """A state saved with a grid set by hand: one block per pixel again."""
@@ -379,11 +405,33 @@ class PainterApp:
         self._prepared_cache = (key, result)
         return result
 
+    def _skip_cells(self):
+        """Cells left unpainted: the transparent ones, when the option is on."""
+        path = self.state.get("image_path")
+        if not path or not self.state["skip_transparent"]:
+            return frozenset()
+        try:
+            stamp = Path(path).stat().st_mtime_ns
+        except OSError:
+            return frozenset()
+        percent = self.state["skip_transparent_percent"]
+        key = (path, stamp, self.state["columns"], self.state["rows"], percent)
+        if self._skip_cache and self._skip_cache[0] == key:
+            return self._skip_cache[1]
+        try:
+            cells = transparent_cells(path, self.state["columns"], self.state["rows"], percent)
+        except Exception as exc:
+            logger.warning("Cannot read the transparency of %s: %s", path, exc)
+            return frozenset()
+        self._skip_cache = (key, cells)
+        return cells
+
     def _refresh_image_info(self):
         path = self.state.get("image_path")
         if not path:
             self.image_var.set("No image selected")
             self.colors_var.set("")
+            self.skip_count_var.set("")
             return
         size = self._source_size()
         if size is None:
@@ -391,6 +439,9 @@ class PainterApp:
             self.colors_var.set("")
             return
         self.image_var.set(f"{Path(path).name}  ·  {size[0]} × {size[1]}")
+        skipped = len(self._skip_cells())
+        self.skip_count_var.set(f"{skipped:,} cells skipped" if self.state["skip_transparent"]
+                                else "")
         prepared = self._prepared()
         if prepared is None:
             self.colors_var.set("")
@@ -401,6 +452,10 @@ class PainterApp:
 
     def _refresh_background(self):
         color = self.state["transparent_background"]
+        if self.state["skip_transparent"]:
+            self.background_swatch.configure(background="#d9d9d9")
+            self.background_var.set("not used — transparent pixels are skipped")
+            return
         self.background_swatch.configure(background="#{:02x}{:02x}{:02x}".format(*color))
         self.background_var.set("RGB {}, {}, {}".format(*color))
 
@@ -557,7 +612,8 @@ class PainterApp:
             self.grid_overlay.show(tuple(tuple(point) for point in corners),
                                    self.state["columns"], self.state["rows"],
                                    image=prepared[0] if prepared else None,
-                                   background=tuple(self.state["transparent_background"]))
+                                   background=tuple(self.state["transparent_background"]),
+                                   skip=self._skip_cells())
         except Exception as exc:
             self.grid_overlay.hide()
             self._status(f"Grid preview: {exc}", error=True)
@@ -763,6 +819,36 @@ class PainterApp:
             self._status("Every color of the image is painted" if not merge
                          else f"Merge strength {strength}")
 
+    def _commit_skip(self):
+        if self._updating:
+            return
+        if self._busy():
+            self._refresh_all()
+            return
+        try:
+            percent = int(self.skip_percent_var.get())
+            if not 1 <= percent <= 100:
+                raise ValueError
+        except (TypeError, ValueError):
+            self._refresh_all()
+            self._status("Transparency: a whole number from 1 to 100 %", error=True)
+            return
+        skip = bool(self.skip_var.get())
+        if (skip, percent) == (self.state["skip_transparent"],
+                               self.state["skip_transparent_percent"]):
+            return
+        self.state.update(skip_transparent=skip, skip_transparent_percent=percent)
+        self._reset_progress()
+        self._save()
+        self._refresh_all()
+        self._refresh_grid_preview()
+        if skip:
+            self._status(f"Pixels at least {percent}% transparent are not painted "
+                         f"({len(self._skip_cells()):,} cells). The top-left cell is "
+                         "always painted.")
+        else:
+            self._status("Transparent pixels are painted with the transparent-areas color")
+
     def _choose_background(self):
         if self._busy():
             return
@@ -817,6 +903,7 @@ class PainterApp:
                 raise ValueError("Cannot open the image "
                                  f"{Path(self.state['image_path']).name}")
             image = prepared[0].copy()
+            skip = self._skip_cells()
             validate_calibration(self.state, image.size, screen_bounds=bounds)
             if self.state["next_index"] >= self.state["columns"] * self.state["rows"]:
                 self.state["next_index"] = 0
@@ -843,7 +930,7 @@ class PainterApp:
         self._status(moved or "Painting", progress=True)
         snapshot = copy.deepcopy(self.state)
         self.worker = threading.Thread(target=self._paint_worker,
-                                       args=(snapshot, image, backend),
+                                       args=(snapshot, image, backend, skip),
                                        daemon=False, name="painter")
         self.worker.start()
 
@@ -854,11 +941,11 @@ class PainterApp:
         self.toggle_button.configure(text="Pause — F6" if running else "Start / Resume — F6")
         self._refresh_hint()
 
-    def _paint_worker(self, snapshot, image, backend):
+    def _paint_worker(self, snapshot, image, backend, skip=frozenset()):
         try:
             with exact_pointer_motion():
                 run_paint(snapshot, image, backend, self.stop_event, self.events,
-                          self.state_path)
+                          self.state_path, skip=skip)
         except Exception as exc:
             # Setup can fail before run_paint reaches its own handler: mark the
             # snapshot so worker_done never leaves the state "running".

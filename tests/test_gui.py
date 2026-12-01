@@ -69,6 +69,45 @@ class GuiTests(unittest.TestCase):
         self.app._handle_event({"type": "hotkey", "key": "f5", "point": point,
                                 "foreground": (123, title)})
 
+    # ------------------------------------------------- skip transparent
+
+    def rgba_image(self, name, alphas):
+        path = self.folder / name
+        image = Image.new("RGBA", (len(alphas), 1))
+        for x, alpha in enumerate(alphas):
+            image.putpixel((x, 0), (200, 30, 30, alpha))
+        image.save(path)
+        return path
+
+    def test_skipping_transparent_pixels_replaces_the_fill_color_controls(self):
+        self.load(self.rgba_image("logo.png", [255, 0, 0, 255]))
+        self.assertEqual(str(self.app.background_button.cget("state")), "normal")
+        self.assertEqual(str(self.app.skip_spin.cget("state")), "disabled")
+        self.app.skip_var.set(True)
+        self.app._commit_skip()
+        self.assertTrue(self.app.state["skip_transparent"])
+        self.assertEqual(str(self.app.background_button.cget("state")), "disabled")
+        self.assertEqual(str(self.app.skip_spin.cget("state")), "normal")
+        self.assertEqual(self.app._skip_cells(), {1, 2})
+        self.assertIn("2 cells skipped", self.app.skip_count_var.get())
+        self.app.skip_var.set(False)
+        self.app._commit_skip()
+        self.assertEqual(self.app._skip_cells(), frozenset())
+        self.assertEqual(str(self.app.background_button.cget("state")), "normal")
+
+    def test_the_percentage_changes_what_is_skipped_and_bad_input_is_refused(self):
+        self.load(self.rgba_image("fade.png", [255, 0, 100, 255]))
+        self.app.skip_var.set(True)
+        self.app._commit_skip()
+        self.assertEqual(self.app._skip_cells(), {1})
+        self.app.skip_percent_var.set("50")
+        self.app._commit_skip()
+        self.assertEqual(self.app._skip_cells(), {1, 2})
+        self.app.skip_percent_var.set("0")
+        self.app._commit_skip()
+        self.assertEqual(self.app.state["skip_transparent_percent"], 50)
+        self.assertEqual(self.app.skip_percent_var.get(), "50")
+
     # ------------------------------------------------- log file and errors
 
     def test_the_log_file_is_off_until_the_box_is_ticked(self):

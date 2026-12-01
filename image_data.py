@@ -36,6 +36,19 @@ def load_image_with_background(path: str | Path, width: int, height: int,
     return Image.alpha_composite(canvas, image).convert("RGB")
 
 
+def transparent_cells(path: str | Path, width: int, height: int, percent: int = 100) -> frozenset[int]:
+    """Indices of the cells that are at least ``percent`` % transparent.
+
+    100 means fully transparent only. Cell 0 is never listed: the painter
+    measures every colour on it, so it is always painted.
+    """
+    alpha = open_resized_image(path, width, height).getchannel("A").tobytes()
+    percent = max(1, min(100, int(percent)))
+    limit = (255 * (100 - percent) + 50) // 100  # alpha at or below this is skipped
+    return frozenset(index for index, value in enumerate(alpha)
+                     if index and value <= limit)
+
+
 def prepare_image(path: str | Path, width: int, height: int,
                   background: tuple[int, int, int] = (255, 255, 255),
                   merge_strength: int = 0):

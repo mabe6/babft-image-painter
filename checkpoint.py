@@ -57,6 +57,9 @@ def default_state() -> dict[str, Any]:
         "paint_settings": {},
         # Write a log file next to the saved state (off unless the user asks).
         "log_enabled": False,
+        # Leave cells that are this transparent (or more) unpainted.
+        "skip_transparent": False,
+        "skip_transparent_percent": 100,
     }
 
 
@@ -158,6 +161,10 @@ def _validate_state(value: Any) -> dict[str, Any]:
     if not _is_int(state["next_index"]) or not 0 <= state["next_index"] <= total:
         raise ValueError("invalid next_index")
     state["log_enabled"] = state["log_enabled"] is True
+    state["skip_transparent"] = state["skip_transparent"] is True
+    percent = state["skip_transparent_percent"]
+    if not _is_int(percent) or not 1 <= percent <= 100:
+        state["skip_transparent_percent"] = 100
     if state["image_path"] is not None and not isinstance(state["image_path"], str):
         raise ValueError("invalid image path")
     if not _valid_rgb(state["transparent_background"]):
