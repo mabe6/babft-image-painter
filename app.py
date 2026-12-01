@@ -836,12 +836,9 @@ class PainterApp:
         self._save()
         self._refresh_all()
         self._refresh_grid_preview()
-        if skip:
-            self._status(f"Pixels at least {percent}% transparent are not painted "
-                         f"({len(self._skip_cells()):,} cells). The top-left cell is "
-                         "always painted.")
-        else:
-            self._status("Transparent pixels are painted with the transparent-areas color")
+        # One short line: a longer message would make the window taller.
+        self._status(f"Skipping pixels ≥{percent}% transparent ({len(self._skip_cells()):,} cells)"
+                     if skip else "Transparent pixels are painted with the fill color")
 
     def _choose_background(self):
         if self._busy():
