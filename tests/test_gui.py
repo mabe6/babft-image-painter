@@ -1,5 +1,7 @@
 import ctypes
 import json
+import logging
+import os
 import queue
 import sys
 import tempfile
@@ -12,7 +14,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from babft_image_painter.app import MAX_GRID, PainterApp
+from babft_image_painter.app import (ERROR_COLOR, MAX_GRID, OK_COLOR, PainterApp, data_dir,
+                                     migrate_old_state)
 from babft_image_painter.checkpoint import load_state
 from babft_image_painter.tests.test_paint_run import FakeBackend
 from babft_image_painter.windows import enable_dpi_awareness, overlay_flags
@@ -65,6 +68,55 @@ class GuiTests(unittest.TestCase):
     def f5(self, point, title="Roblox"):
         self.app._handle_event({"type": "hotkey", "key": "f5", "point": point,
                                 "foreground": (123, title)})
+
+    # ------------------------------------------------- log file and errors
+
+    def test_the_log_file_is_off_until_the_box_is_ticked(self):
+        self.assertFalse(self.app.state["log_enabled"])
+        self.assertFalse((self.folder / "painter.log").exists())
+        self.app.log_var.set(True)
+        self.app._toggle_log()
+        logger = logging.getLogger("babft_painter")
+        logger.info("hello from the test")
+        self.assertTrue((self.folder / "painter.log").exists())
+        self.assertTrue(self.app.state["log_enabled"])
+        self.app.log_var.set(False)
+        self.app._toggle_log()
+        size = (self.folder / "painter.log").stat().st_size
+        logger.info("this line must not be written")
+        self.assertEqual((self.folder / "painter.log").stat().st_size, size)
+        self.assertFalse(self.app.state["log_enabled"])
+
+    def test_problems_show_red_on_the_overlay_and_normal_messages_green(self):
+        shown = []
+        with patch.object(self.app.overlay, "show",
+                          side_effect=lambda text, color="", **kw: shown.append((text, color))):
+            self.app._status("Ready")
+            self.app._handle_event({"type": "error", "message": "boom"})
+            self.app._handle_event({"type": "stopped", "message": "Paused"})
+            self.app._handle_event({"type": "stopped",
+                                    "message": "Paused — Roblox lost focus"})
+        self.assertEqual(shown[0][1], OK_COLOR)
+        self.assertEqual(shown[1][1], ERROR_COLOR)
+        self.assertIn("tick “Save log file”", shown[1][0])
+        self.assertEqual(shown[2][1], OK_COLOR)
+        self.assertEqual(shown[3][1], ERROR_COLOR)
+
+    def test_the_data_folder_is_one_folder_in_appdata_and_old_state_is_copied(self):
+        with patch.dict(os.environ, {"APPDATA": str(self.folder)}, clear=False):
+            os.environ.pop("BABFT_PAINTER_DATA", None)
+            self.assertEqual(data_dir(), self.folder / "BABFT Image Painter")
+        with patch.dict(os.environ, {"BABFT_PAINTER_DATA": str(self.folder / "x")}):
+            self.assertEqual(data_dir(), self.folder / "x")
+        old = self.folder / "old"
+        (old / "state").mkdir(parents=True)
+        (old / "state" / "movement_state.json").write_text("{}", encoding="utf-8")
+        data = self.folder / "new"
+        with patch("babft_image_painter.app.app_dir", return_value=old):
+            migrate_old_state(data)
+            (data / "movement_state.json").write_text("kept", encoding="utf-8")
+            migrate_old_state(data)
+        self.assertEqual((data / "movement_state.json").read_text(encoding="utf-8"), "kept")
 
     # ----------------------------------------------------------- calibration
 

@@ -55,6 +55,8 @@ def default_state() -> dict[str, Any]:
         # the next run starts from them instead of searching again.
         "learned_pace": None,
         "paint_settings": {},
+        # Write a log file next to the saved state (off unless the user asks).
+        "log_enabled": False,
     }
 
 
@@ -155,6 +157,7 @@ def _validate_state(value: Any) -> dict[str, Any]:
     total = state["columns"] * state["rows"]
     if not _is_int(state["next_index"]) or not 0 <= state["next_index"] <= total:
         raise ValueError("invalid next_index")
+    state["log_enabled"] = state["log_enabled"] is True
     if state["image_path"] is not None and not isinstance(state["image_path"], str):
         raise ValueError("invalid image path")
     if not _valid_rgb(state["transparent_background"]):

@@ -9,7 +9,7 @@ exploits.
 
 - **Paints any image** (PNG, JPG, BMP, GIF, WebP, TIFF) onto the BABFT canvas, one image pixel per block, up to 400 × 400.
 - **Self-tuning speed.** It learns how fast your game takes input (any FPS), saves it, keeps trying a little faster and slows down at once when cells are missed. It prefers the shortest total time, even with a few extra repairs.
-- **Checks its own work.** After each color it reads the canvas, repairs missed cells (up to 3 rounds) and does a final full check. Cells it could not fix are listed in `state/paint_check.json`.
+- **Checks its own work.** After each color it reads the canvas, repairs missed cells (up to 3 rounds) and does a final full check. Cells it could not fix are listed in `paint_check.json` in the data folder.
 - **Resumes after a pause or a crash.** Progress is saved after every color; F6 pauses and resumes, and a closed painter continues where it stopped.
 - **Fewer colors, faster painting.** Optional merging of similar colors with a strength setting, using real colors from your image.
 - **Fewer retypes.** Colors are ordered so that neighbouring colors share R, G or B values.
@@ -18,7 +18,8 @@ exploits.
 - **Safe to stop.** F7 stops, a push of the mouse into any screen corner stops at once, and switching to another window pauses.
 - **Follows a moved Roblox window** and warns when the window was resized or the points are no longer valid.
 - **Progress overlay** with percentage and estimated time left.
-- **Detailed rotating log** for troubleshooting, kept local on your PC.
+- **Errors on the overlay.** Problems show in red on the always-visible overlay, so you see them without alt-tabbing.
+- **Optional log file** for bug reports. Off by default; tick *Save log file* to turn it on. It stays on your PC.
 
 ## Requirements
 
@@ -159,7 +160,7 @@ so nothing may cover the canvas).
    (up to 3 rounds).
 7. At the end the whole canvas is read once more and cells that changed since their
    color was checked get one more repair round. Cells that still look wrong are listed
-   in `state/paint_check.json` and shown as a warning.
+   in `paint_check.json` in the data folder and shown as a warning.
 
 The checks compare pixels on your screen; they cannot see what the game server saved.
 Shadows, a moving camera, or something covering the canvas can cause false alarms.
@@ -198,18 +199,27 @@ Everything in the painter window, top to bottom.
 | **Preview grid — F8** | Draws the grid preview over Roblox. |
 | Status line | What the painter is doing, the last result, and the run times. |
 | Hint line | The next step, and the hotkeys: F5 calibrate, F6 start or pause, F7 stop, F8 grid. |
+| **Save log file** | Writes `painter.log` to the data folder (off by default). |
+| **Open data folder** | Opens the folder with the saved state, `paint_check.json` and the log. |
 
-Buttons that would disturb a running paint are disabled while it runs.
+Buttons that would disturb a running paint are disabled while it runs. Problems and
+warnings appear in red on the overlay; normal progress is green.
 
 ## Files
 
-- `state/movement_state.json` — calibration, settings, progress, learned speed and
-  measured colors. Saved after every color, so a crash repeats at most one color.
-- `state/paint_check.json` — cells the final check could not fix.
-- `logs/painter.log` — a detailed log with timings for every color and every speed
-  change. It is rotated so it never grows without limit.
+Everything the painter saves lives in one folder, `%APPDATA%\BABFT Image Painter`
+(click **Open data folder** in the window to get there):
 
-When you use the exe, `state` and `logs` are created next to the exe.
+- `movement_state.json` — calibration, settings, progress, learned speed and
+  measured colors. Saved after every color, so a crash repeats at most one color.
+- `paint_check.json` — cells the final check could not fix.
+- `painter.log` — only when **Save log file** is ticked: a detailed log with timings for
+  every color and every speed change. It is rotated (at most about 15 MB) and never
+  sent anywhere. Attach it when you report a problem.
+
+Nothing is written next to the program or the exe. Older versions kept a `state` folder
+next to the program; the first start of this version copies its `movement_state.json`
+to the new folder.
 
 ## Troubleshooting
 

@@ -177,5 +177,19 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(list(Path(self.temp.name).iterdir()), [])
 
 
+class LogSettingTests(unittest.TestCase):
+    def test_the_log_is_off_by_default_and_only_a_real_true_turns_it_on(self):
+        self.assertIs(default_state()["log_enabled"], False)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            state = default_state()
+            state["log_enabled"] = "yes"
+            save_state(path, state)
+            self.assertIs(load_state(path)[0]["log_enabled"], False)
+            state["log_enabled"] = True
+            save_state(path, state)
+            self.assertIs(load_state(path)[0]["log_enabled"], True)
+
+
 if __name__ == "__main__":
     unittest.main()

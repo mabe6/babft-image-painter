@@ -2401,7 +2401,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         if audit_summary and audit_summary["remaining"]:
             warn(f"The final check still finds {len(audit_summary['remaining'])} "
                  "wrong cells after its repair round; they are listed in "
-                 "state/paint_check.json and logs/painter.log.")
+                 "paint_check.json in the painter's data folder.")
         if prepaint_complete:
             state["next_index"] = total
         state["restart_from_beginning"] = False

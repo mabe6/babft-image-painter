@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import os
 import queue
+import shutil
 import sys
 import threading
 import time
@@ -15,7 +17,7 @@ from .checkpoint import CORNERS, MERGE_STRENGTH_MAX, load_state, save_state
 from .controls import CALIBRATION_POINTS, CalibrationSession, HotkeyBridge, point_label
 from .geometry import offset_quad
 from .image_data import prepare_image
-from .logging_config import get_logger, setup_logging
+from .logging_config import get_logger, set_file_logging, setup_logging
 from .overlay import GridOverlay, ProgressOverlay
 from .painting import DesktopBackend, run_paint, validate_calibration
 from .windows import (client_screen_bounds, cursor_position, enable_dpi_awareness,
@@ -33,6 +35,8 @@ FIELD_INDEX = {"rgb_r": 0, "rgb_g": 1, "rgb_b": 2}
 MAX_GRID = 400
 # Before the worker's first estimate, the cell pace is shown after this long.
 ETA_FALLBACK_SECONDS = 15
+ERROR_COLOR = "#ff6b6b"  # problems show red on the overlay
+OK_COLOR = "#78f5b6"
 OVERLAY_REFRESH_SECONDS = .25  # how often a running overlay is redrawn
 GREY = "#5a5a5a"
 HOTKEYS = "F5 calibrate · F6 start/pause · F7 stop · F8 grid preview"
@@ -53,6 +57,7 @@ class PainterApp:
     def __init__(self, root: tk.Tk, state_path: Path, backend=None, *, hotkeys=True):
         self.root, self.state_path = root, Path(state_path)
         self.state, recovery = load_state(self.state_path)
+        set_file_logging(self.state_path.parent, self.state["log_enabled"])
         if recovery:
             logger.warning("Saved state unusable, starting fresh: %s", recovery)
         # Tests inject a fake backend; normally each run gets a fresh one.
@@ -86,7 +91,7 @@ class PainterApp:
         self.root.report_callback_exception = self._report_error
         self._refresh_all()
         self._status(f"Saved state could not be read ({recovery}); starting fresh"
-                     if recovery else "Ready")
+                     if recovery else "Ready", error=bool(recovery))
         if hotkeys:
             try:
                 self.hotkeys = HotkeyBridge(
@@ -98,7 +103,7 @@ class PainterApp:
                     raise RuntimeError(error)
             except Exception as exc:
                 logger.error("Global hotkeys unavailable: %s", exc)
-                self._status("Global hotkeys unavailable")
+                self._status("Global hotkeys unavailable", error=True)
                 messagebox.showerror("F5–F8 hotkeys", str(exc), parent=root)
         if not recovery:
             self._save()
@@ -260,6 +265,13 @@ class PainterApp:
         ttk.Label(box, textvariable=self.instruction_var, wraplength=self.WRAP,
                   justify="left", foreground=GREY).grid(row=4, column=0, sticky="w",
                                                         pady=(self.ROW, 0))
+        extras = ttk.Frame(box)
+        extras.grid(row=5, column=0, sticky="ew", pady=(self.GAP, 0))
+        self.log_var = tk.BooleanVar(value=self.state["log_enabled"])
+        ttk.Checkbutton(extras, text="Save log file", variable=self.log_var,
+                        command=self._toggle_log).pack(side="left")
+        ttk.Button(extras, text="Open data folder",
+                   command=self.open_data_folder).pack(side="right")
 
     # --------------------------------------------------------------- refreshing
 
@@ -441,7 +453,7 @@ class PainterApp:
         return self.running_event.is_set() or (self.worker is not None
                                                and self.worker.is_alive())
 
-    def _status(self, text, *, progress=False, only_if_changed=False):
+    def _status(self, text, *, progress=False, only_if_changed=False, error=False):
         self.status_var.set(text)
         if not hasattr(self, "overlay"):
             return
@@ -459,7 +471,8 @@ class PainterApp:
                     f"{text}  |  {keys}")
         if only_if_changed and text == self.overlay.last_message:
             return
-        self.overlay.show(text, target_window=self.target_window or self.capture_window,
+        self.overlay.show(text, color=ERROR_COLOR if error else OK_COLOR,
+                          target_window=self.target_window or self.capture_window,
                           avoid=self._avoid_areas())
 
     def _eta_text(self, done, total):
@@ -481,18 +494,37 @@ class PainterApp:
 
     def _report_error(self, exc_type, value, traceback):
         logger.error("Unexpected error in the window", exc_info=(exc_type, value, traceback))
-        self._status(f"Unexpected error: {value} (details in logs/painter.log)")
+        self._status(f"Unexpected error: {value}{self._log_hint()}", error=True)
+
+    def _log_hint(self):
+        return (" (details in the log file)" if self.state["log_enabled"]
+                else " (tick “Save log file” for details)")
+
+    def _toggle_log(self):
+        self.state["log_enabled"] = bool(self.log_var.get())
+        set_file_logging(self.state_path.parent, self.state["log_enabled"])
+        self._save()
+        self._status("Log file is on — it is written to the data folder"
+                     if self.state["log_enabled"] else "Log file is off")
+
+    def open_data_folder(self):
+        folder = self.state_path.parent
+        folder.mkdir(parents=True, exist_ok=True)
+        if hasattr(os, "startfile"):
+            os.startfile(folder)  # Windows: opens it in Explorer
+        else:
+            self._status(f"Data folder: {folder}")
 
     def test_swatch(self):
         """Read the colour preview once so the user can check the point."""
         point = self.state.get("rgb_swatch")
         if not point:
-            self._status("Set the color preview point first (Set or F5)")
+            self._status("Set the color preview point first (Set or F5)", error=True)
             return
         try:
             red, green, blue = screen_pixel(point[0], point[1])
         except Exception as exc:
-            self._status(f"Cannot read the screen: {exc}")
+            self._status(f"Cannot read the screen: {exc}", error=True)
             return
         self._status(f"The color preview reads RGB {red}, {green}, {blue}. Type a known color "
                      "in the game (e.g. 255, 0, 0) and read it again to check the point.")
@@ -511,7 +543,7 @@ class PainterApp:
             return
         corners = self._canvas_points()
         if not corners:
-            self._status("Grid preview: set the four canvas corners first (F5)")
+            self._status("Grid preview: set the four canvas corners first (F5)", error=True)
             return
         if not self._show_grid(corners):
             return
@@ -528,7 +560,7 @@ class PainterApp:
                                    background=tuple(self.state["transparent_background"]))
         except Exception as exc:
             self.grid_overlay.hide()
-            self._status(f"Grid preview: {exc}")
+            self._status(f"Grid preview: {exc}", error=True)
             return False
         return True
 
@@ -650,7 +682,7 @@ class PainterApp:
         except (TypeError, ValueError):
             if restore:  # leaving the field: put the saved value back
                 self._refresh_all()
-                self._status("Corner offsets must be whole numbers from −500 to 500 px")
+                self._status("Corner offsets must be whole numbers from −500 to 500 px", error=True)
             return
         if offsets == self.state["corner_offsets"]:
             return
@@ -713,7 +745,7 @@ class PainterApp:
                 raise ValueError
         except (TypeError, ValueError):
             self._refresh_all()
-            self._status(f"Merge strength: a whole number from 1 to {MERGE_STRENGTH_MAX}")
+            self._status(f"Merge strength: a whole number from 1 to {MERGE_STRENGTH_MAX}", error=True)
             return
         merge = bool(self.merge_var.get())
         if (merge, strength) == (self.state["merge_colors"], self.state["merge_strength"]):
@@ -769,7 +801,7 @@ class PainterApp:
         self.cancel_requested = False
         hwnd, title = foreground or foreground_window()
         if "roblox" not in title.lower():
-            self._status("Switch to Roblox and press F6 there to start")
+            self._status("Switch to Roblox and press F6 there to start", error=True)
             return
         try:
             missing = self._missing_points()
@@ -791,7 +823,7 @@ class PainterApp:
             backend = self.backend or DesktopBackend.for_window(hwnd, self.stop_event)
         except Exception as exc:
             logger.info("Not starting: %s", exc)
-            self._status(str(exc))
+            self._status(str(exc), error=True)
             return
         self.calibration.cancel()
         # The colour checks read the screen: nothing may cover the canvas.
@@ -876,7 +908,7 @@ class PainterApp:
             self._status("Painting", progress=True)
         elif kind == "warning":
             self.warnings.append(event.get("message", ""))
-            self._status(f"Warning: {event.get('message', '')}", progress=True)
+            self._status(f"Warning: {event.get('message', '')}", progress=True, error=True)
         elif kind == "color_probe_start":
             self._status(f"Measuring colors: 0 / {event.get('total', 0):,}…", progress=True)
         elif kind == "color_probe_progress":
@@ -924,7 +956,7 @@ class PainterApp:
             if audit.get("fixed"):
                 parts.append(f"repaired {audit['fixed']:,} in the final check")
             remaining = len(audit.get("remaining") or ())
-            parts.append(f"{remaining} cells look wrong — see state/paint_check.json"
+            parts.append(f"{remaining} cells look wrong — see paint_check.json (Open data folder)"
                          if remaining else "every cell checked")
             if event.get("warnings"):
                 parts.append(f"warnings: {len(event['warnings'])}")
@@ -943,11 +975,12 @@ class PainterApp:
                              progress=True)
             else:
                 self.state["status"] = "paused"
-                self._status(event.get("message", "Paused"), progress=True)
+                message = event.get("message", "Paused")
+                self._status(message, progress=True, error=message != "Paused")
         elif kind in {"error", "control_error"}:
             self.state["status"] = "error"
-            self._status(f"Error: {event['message']} (details in logs/painter.log)",
-                         progress=bool(self.state["image_path"]))
+            self._status(f"Error: {event['message']}{self._log_hint()}",
+                         progress=bool(self.state["image_path"]), error=True)
         elif kind == "worker_done":
             self._worker_done(event)
 
@@ -1055,23 +1088,46 @@ class PainterApp:
 
 
 def app_dir() -> Path:
-    """Where state/ and logs/ live: next to the .exe, or the package folder."""
+    """The folder of the .exe, or of the package (where older versions kept state/)."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
 
+def data_dir() -> Path:
+    """One folder for the saved state and, when switched on, the log:
+    %APPDATA%\\BABFT Image Painter (BABFT_PAINTER_DATA overrides it)."""
+    override = os.environ.get("BABFT_PAINTER_DATA")
+    if override:
+        return Path(override)
+    appdata = os.environ.get("APPDATA")
+    return (Path(appdata) if appdata else Path.home()) / "BABFT Image Painter"
+
+
+def migrate_old_state(data: Path) -> None:
+    """Older versions kept state/ next to the program: copy it over once."""
+    new = data / "movement_state.json"
+    old = app_dir() / "state" / "movement_state.json"
+    if not new.exists() and old.is_file():
+        try:
+            data.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(old, new)
+        except OSError:
+            pass
+
+
 def main():
-    base = app_dir()
-    setup_logging(base / "logs")
+    data = data_dir()
+    setup_logging()
     enable_dpi_awareness()
-    logger.info("BABFT Image Painter %s starting (folder %s)", __version__, base)
+    migrate_old_state(data)
     root = tk.Tk()
     try:
-        PainterApp(root, base / "state" / "movement_state.json")
+        PainterApp(root, data / "movement_state.json")
     except Exception:
         logger.exception("The window could not start")
         raise
+    logger.info("BABFT Image Painter %s starting (data folder %s)", __version__, data)
     root.mainloop()
 
 
