@@ -390,12 +390,14 @@ class PainterApp:
             return None
         strength = self.state["merge_strength"] if self.state["merge_colors"] else 0
         background = tuple(self.state["transparent_background"])
-        key = (path, stamp, self.state["columns"], self.state["rows"], background, strength)
+        keep_color = self.state["skip_transparent"]
+        key = (path, stamp, self.state["columns"], self.state["rows"], background, strength,
+               keep_color)
         if self._prepared_cache and self._prepared_cache[0] == key:
             return self._prepared_cache[1]
         try:
             result = prepare_image(path, self.state["columns"], self.state["rows"],
-                                   background, strength)
+                                   background, strength, keep_color)
         except Exception as exc:
             logger.warning("Cannot open image %s: %s", path, exc)
             return None

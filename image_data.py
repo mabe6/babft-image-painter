@@ -23,15 +23,24 @@ def open_resized_image(path: str | Path, width: int, height: int):
         return image
     shrinking = width * height < image.size[0] * image.size[1]
     resample = Image.Resampling.BOX if shrinking else Image.Resampling.NEAREST
-    return image.resize((width, height), resample)
+    # Premultiplied, so the colour of invisible pixels never bleeds into the edge cells.
+    return image.convert("RGBa").resize((width, height), resample).convert("RGBA")
 
 
 def load_image_with_background(path: str | Path, width: int, height: int,
-                               background: tuple[int, int, int] = (255, 255, 255)):
-    """Return an RGB target image with alpha composited onto the chosen color."""
+                               background: tuple[int, int, int] = (255, 255, 255),
+                               keep_color: bool = False):
+    """Return an RGB target image with alpha composited onto the chosen color.
+
+    With ``keep_color`` the pixels keep their own colour (alpha is ignored):
+    used when transparent cells are skipped, so a soft edge is not washed out
+    towards the fill color.
+    """
     from PIL import Image
 
     image = open_resized_image(path, width, height)
+    if keep_color:
+        return image.convert("RGB")
     canvas = Image.new("RGBA", image.size, tuple(background) + (255,))
     return Image.alpha_composite(canvas, image).convert("RGB")
 
@@ -51,14 +60,14 @@ def transparent_cells(path: str | Path, width: int, height: int, percent: int = 
 
 def prepare_image(path: str | Path, width: int, height: int,
                   background: tuple[int, int, int] = (255, 255, 255),
-                  merge_strength: int = 0):
+                  merge_strength: int = 0, keep_color: bool = False):
     """The picture exactly as it will be painted.
 
     Resized to the grid, transparent areas filled with ``background`` and,
     when ``merge_strength`` > 0, similar colours merged. Returns
     ``(image, colors_before_merge, colors_after_merge)``.
     """
-    image = load_image_with_background(path, width, height, background)
+    image = load_image_with_background(path, width, height, background, keep_color)
     return simplify_palette(image, background, merge_strength)
 
 
