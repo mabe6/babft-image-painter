@@ -52,7 +52,7 @@ class PainterApp:
     PAD = 12
     GAP = 8
     ROW = 3
-    WRAP = 600
+    WRAP = 410  # wrap long messages instead of widening the window
 
     def __init__(self, root: tk.Tk, state_path: Path, backend=None, *, hotkeys=True):
         self.root, self.state_path = root, Path(state_path)
@@ -238,9 +238,6 @@ class PainterApp:
                                        self._commit_skip, width=4)
         self.skip_spin.pack(side="left")
         ttk.Label(skip, text="% transparent").pack(side="left", padx=(4, 0))
-        self.skip_count_var = tk.StringVar()
-        ttk.Label(skip, textvariable=self.skip_count_var, foreground=GREY).pack(
-            side="left", padx=(2 * self.GAP, 0))
 
         fill = ttk.Frame(box)
         fill.grid(row=4, column=0, sticky="ew", pady=(self.GAP, 0))
@@ -431,17 +428,14 @@ class PainterApp:
         if not path:
             self.image_var.set("No image selected")
             self.colors_var.set("")
-            self.skip_count_var.set("")
             return
         size = self._source_size()
         if size is None:
             self.image_var.set(f"{Path(path).name} — cannot be opened")
             self.colors_var.set("")
             return
-        self.image_var.set(f"{Path(path).name}  ·  {size[0]} × {size[1]}")
-        skipped = len(self._skip_cells())
-        self.skip_count_var.set(f"{skipped:,} cells skipped" if self.state["skip_transparent"]
-                                else "")
+        skipped = f"  ·  {len(self._skip_cells()):,} skipped" if self.state["skip_transparent"] else ""
+        self.image_var.set(f"{Path(path).name}  ·  {size[0]} × {size[1]}{skipped}")
         prepared = self._prepared()
         if prepared is None:
             self.colors_var.set("")
@@ -454,7 +448,7 @@ class PainterApp:
         color = self.state["transparent_background"]
         if self.state["skip_transparent"]:
             self.background_swatch.configure(background="#d9d9d9")
-            self.background_var.set("not used — transparent pixels are skipped")
+            self.background_var.set("not used")
             return
         self.background_swatch.configure(background="#{:02x}{:02x}{:02x}".format(*color))
         self.background_var.set("RGB {}, {}, {}".format(*color))

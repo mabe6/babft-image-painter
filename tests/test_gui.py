@@ -89,7 +89,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(str(self.app.background_button.cget("state")), "disabled")
         self.assertEqual(str(self.app.skip_spin.cget("state")), "normal")
         self.assertEqual(self.app._skip_cells(), {1, 2})
-        self.assertIn("2 cells skipped", self.app.skip_count_var.get())
+        self.assertIn("2 skipped", self.app.image_var.get())
         self.app.skip_var.set(False)
         self.app._commit_skip()
         self.assertEqual(self.app._skip_cells(), frozenset())

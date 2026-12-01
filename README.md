@@ -97,7 +97,7 @@ angle.
   transparent cells, **50** also skips the half-transparent ones. The rest is painted,
   blended with the transparent-areas color as before. While this is on, **Transparent
   areas** is greyed out, and the preview (F8) draws no dot on skipped cells. The count of
-  skipped cells is shown next to the box. The **top-left cell is always painted**,
+  skipped cells is shown next to the image name. The **top-left cell is always painted**,
   because the painter measures each color on it.
 
 Changing the grid, the merge settings or the transparency settings starts the painting from the beginning.
@@ -195,7 +195,7 @@ Everything in the painter window, top to bottom.
 | **Select image…** | Opens a picture. The file name and the grid size (for example 80 × 80) appear next to it. |
 | **Merge similar colors** | Reduces the number of colors; the label shows how many are left. |
 | **Strength** | 1–20, default 4. Higher is faster, lower is closer to the original. Active only when merging is on. |
-| **Skip transparent pixels** | Leaves transparent cells unpainted; shows how many cells are skipped. |
+| **Skip transparent pixels** | Leaves transparent cells unpainted; the number of skipped cells appears next to the image name. |
 | **from … % transparent** | 1–100, default 100 (fully transparent only). Active only when skipping is on. |
 | **Transparent areas** + **Change…** | The color painted where the image is transparent (white by default); greyed out while skipping. |
 
