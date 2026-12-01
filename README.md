@@ -34,8 +34,19 @@ exploits.
 
 ## Start
 
-Double-click **`run.bat`** in the `babft_image_painter` folder. The first time it
-installs Pillow, then it opens the painter.
+**Easiest:** download `BABFT_Image_Painter.exe` from
+[Releases](https://github.com/mabe6/babft-image-painter/releases) and double-click it.
+
+**From the source:** the folder must be named **`babft_image_painter`** (with an
+underscore), because the code is a Python package of that name. Clone it like this:
+
+```powershell
+git clone https://github.com/mabe6/babft-image-painter babft_image_painter
+```
+
+or download the ZIP and rename the extracted folder to `babft_image_painter`. Then
+double-click **`run.bat`** in that folder. The first time it installs Pillow, then it
+opens the painter.
 
 Or, in a terminal opened in the folder that *contains* `babft_image_painter`:
 
