@@ -8,8 +8,7 @@ endlocal
 exit /b 0
 :failed
 echo.
-echo BABFT Image Painter could not start - see the messages above
-echo and babft_image_painter\logs\painter.log.
+echo BABFT Image Painter could not start - see the messages above.
 pause
 endlocal
 exit /b 1
