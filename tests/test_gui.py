@@ -379,6 +379,7 @@ class GuiTests(unittest.TestCase):
 
     def test_a_whole_run_from_f6_to_finished(self):
         backend = FakeBackend()
+        backend.area_reach = 1000  # cells here are far wider than the fake's default
         self.app.backend = backend
         self.app.state.update(CORNERS, **PANEL)
         self.app.state["paint_settings"] = {"color_probe": False}

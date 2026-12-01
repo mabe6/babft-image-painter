@@ -536,13 +536,14 @@ def _dominant_exact_rgb(pixels, center_pixel=None):
     return min(tied)
 
 
-def _audit_read_radius(width, height, rectangle):
+def _cell_size_px(width, height, rectangle):
     edges = [math.dist(rectangle[i], rectangle[(i + 1) % 4]) for i in range(4)]
-    cell_px = min(min(edges[0], edges[2]) / width,
-                  min(edges[1], edges[3]) / height)
-    if cell_px >= 3:
-        return 1
-    return 0
+    return min(min(edges[0], edges[2]) / width,
+               min(edges[1], edges[3]) / height)
+
+
+def _audit_read_radius(width, height, rectangle):
+    return 1 if _cell_size_px(width, height, rectangle) >= 3 else 0
 
 
 class PaintInterrupted(Exception):
@@ -1257,6 +1258,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
 
     # Keep the patch no wider than one calibrated cell.
     read_radius = _audit_read_radius(width, height, rectangle)
+    cell_px = _cell_size_px(width, height, rectangle)
     warnings: list[str] = []
     last_progress = 0.0
     # Looks measured by the color probe (each colour painted on the top-left
@@ -1954,6 +1956,47 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         return (look is not None
                 and max(abs(a - b) for a, b in zip(item["sample"], look)) <= color_tolerance)
 
+    def partial_cells(indices):
+        """Cells with a corner still in the pre-paint colour: {index: aim point}.
+
+        A press near a cell edge paints the neighbour, and the centre read
+        (which then sees that neighbour) calls the cell done. The corners cover
+        the whole cell. Cells next to a cell that was meant to stay unpainted
+        are skipped: their corners can legitimately show the pre-paint colour.
+        """
+        if baseline is None or cell_px < 3:
+            return {}
+        corner = max(1, round(cell_px * 0.45))
+
+        def around(index):
+            column, row = index % width, index // width
+            return [(row + dr) * width + column + dc
+                    for dr in (-1, 0, 1) for dc in (-1, 0, 1)
+                    if 0 <= row + dr < height and 0 <= column + dc < width]
+
+        def clean(index):
+            return not any(near in prepaint_good for near in around(index))
+
+        def nearest_cell(index, point):
+            return min(around(index), key=lambda near: math.dist(cell_point(near), point))
+
+        found = {}
+        for dx, dy in ((-corner, -corner), (corner, -corner),
+                       (-corner, corner), (corner, corner)):
+            for start in range(0, len(indices), AUDIT_PROGRESS_EVERY):
+                check_stop()
+                chunk = indices[start:start + AUDIT_PROGRESS_EVERY]
+                points = [(cell_point(index)[0] + dx, cell_point(index)[1] + dy)
+                          for index in chunk]
+                pixels = list(backend.read_cells(points, 0))
+                for index, point, pixel in zip(chunk, points, pixels):
+                    if (index in found or index in prepaint_good
+                            or not _within(pixel, baseline[index], color_tolerance)):
+                        continue
+                    if clean(index) and nearest_cell(index, point) == index:
+                        found[index] = point
+        return found
+
     def audit_run():
         """One full scan after the last colour; reports, never repaints.
 
@@ -1987,6 +2030,16 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 "Final check mismatch: grid=(%s,%s) screen=%s expected=%s sampled=%s "
                 "reason=%s tolerance=%s", column, row, cell_point(item["index"]),
                 item["expected"], item["sample"], item["reason"], color_tolerance)
+        indices = [index for index in range(total) if index not in unpainted]
+        aim = partial_cells(indices)
+        listed = {item["index"] for item in flagged}
+        for index, point in aim.items():
+            logger.warning("Final check partial cell: grid=(%s,%s) screen=%s "
+                           "unpainted part at %s", index % width, index // width,
+                           cell_point(index), point)
+            if index not in listed:
+                flagged.append({"index": index, "expected": tuple(intended[index]),
+                                "sample": tuple(baseline[index]), "reason": "partial"})
         fixed = 0
         rounds = 0
         if flagged:
@@ -1998,18 +2051,28 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             by_color = {}
             for item in flagged:
                 by_color.setdefault(item["expected"], []).append(item["index"])
-            for color, indices in by_color.items():
+            usual_points = {index: cell_points[index] for index in aim}
+            for color, group in by_color.items():
                 check_stop()
                 own = {index for index in range(total) if intended[index] == color}
-                paint_strokes(color, plan_raster_strokes(
-                    own, width, already_painted=own - set(indices)),
-                    lambda: None, repair=True)
+                # Aim at the part of the cell that is still unpainted.
+                for index in group:
+                    if index in aim:
+                        cell_points[index] = aim[index]
+                try:
+                    paint_strokes(color, plan_raster_strokes(
+                        own, width, already_painted=own - set(group)),
+                        lambda: None, repair=True)
+                finally:
+                    for index, point in usual_points.items():
+                        cell_points[index] = point
             _teleport_and_settle(backend, park, audit_settle_ms)
             recheck = [item["index"] for item in flagged]
             pixels = read_cells(recheck)
             still = {item["index"] for item in audit(
                 [(index, pixel, intended[index]) for index, pixel in zip(recheck, pixels)],
                 measured_signatures, color_tolerance, baseline)}
+            still |= set(partial_cells(recheck))
             fixed = len(flagged) - len(still)
             logger.info("Final check repair: %s of %s cells fixed", fixed, len(flagged))
             flagged = [item for item in flagged if item["index"] in still]

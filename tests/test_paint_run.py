@@ -58,6 +58,7 @@ class FakeBackend:
         self.button_is_down = False
         self.button_violations = 0
         self.paint_snapshots_at_reads = []
+        self.area_reach = 4
 
     def position(self):
         return self.pos
@@ -127,10 +128,20 @@ class FakeBackend:
     def read_pixel(self, x, y):
         return self.painted.get((x, y), (0, 0, 0))
 
+    def read_area(self, x, y):
+        # A painted cell shows its colour over its whole area, not one pixel.
+        near = [point for point in self.painted
+                if abs(point[0] - x) <= self.area_reach
+                and abs(point[1] - y) <= self.area_reach]
+        if not near:
+            return (0, 0, 0)
+        return self.painted[min(near, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2)]
+
     def read_cells(self, points, radius=1):
         self.paint_snapshots_at_reads.append(dict(self.painted))
-        self.events.append(("read_cells", tuple(points)))
-        return [self.read_pixel(x, y) for x, y in points]
+        self.events.append(("read_corners" if radius == 0 else "read_cells", tuple(points)))
+        read = self.read_area if radius == 0 else self.read_pixel
+        return [read(x, y) for x, y in points]
 
 
 class LiveProgressBackend(FakeBackend):
@@ -882,7 +893,8 @@ class PaintRunTests(unittest.TestCase):
 
         class ReadableBackend(FakeBackend):
             def read_cells(self, points, radius=1):
-                return [self.painted.get(point, (0, 0, 0)) for point in points]
+                read = self.read_area if radius == 0 else self.read_pixel
+                return [read(*point) for point in points]
 
         backend = ReadableBackend()
         points = [map_pixel_center(((0, 0), (100, 0), (100, 20), (0, 20)), x, y, 10, 2)
@@ -911,7 +923,8 @@ class PaintRunTests(unittest.TestCase):
 
         class ReadableBackend(FakeBackend):
             def read_cells(self, points, radius=1):
-                return [self.painted.get(point, (0, 0, 0)) for point in points]
+                read = self.read_area if radius == 0 else self.read_pixel
+                return [read(*point) for point in points]
 
         backend = ReadableBackend()
         points = [map_pixel_center(((0, 0), (100, 0), (100, 20), (0, 20)), x, y, 10, 2)
@@ -1213,10 +1226,15 @@ class PaintRunTests(unittest.TestCase):
             tries = 0
 
             def _paint(self, point):
+                near = abs(point[0] - target[0]) <= 4 and abs(point[1] - target[1]) <= 4
                 if point == target:
                     StubbornCell.tries += 1
                     if StubbornCell.tries < 4:
                         return
+                elif near and StubbornCell.tries < 3:
+                    return  # a press aimed at another part of the cell
+                elif near:
+                    point = target  # that press paints the whole cell
                 super()._paint(point)
 
         backend = StubbornCell()
@@ -1226,6 +1244,37 @@ class PaintRunTests(unittest.TestCase):
         done = [e for e in events if e["type"] == "audit_done"][-1]
         self.assertEqual((done["fixed"], done["remaining"]), (1, 0))
         self.assertIn(target, backend.painted)
+
+    def test_final_check_finds_a_cell_whose_centre_reads_the_painted_neighbour(self):
+        color = (60, 90, 120)
+        target = map_pixel_center(((0, 0), (100, 0), (100, 10), (0, 10)), 5, 0, 10, 1)
+
+        class OffsetCell(FakeBackend):
+            # Presses on the cell centre land on the neighbour, so the centre
+            # read shows paint although the cell itself is still bare.
+            def _paint(self, point):
+                if point == target:
+                    return
+                super()._paint(point)
+                if abs(point[0] - target[0]) <= 4 and abs(point[1] - target[1]) <= 4:
+                    for dx, dy in ((-4, -4), (4, -4), (-4, 4), (4, 4)):
+                        super()._paint((target[0] + dx, target[1] + dy))  # whole cell
+
+            def read_cells(self, points, radius=1):
+                shown = super().read_cells(points, radius)
+                if radius and self.painted:
+                    return [color if point == target else pixel
+                            for point, pixel in zip(points, shown)]
+                return shown
+
+        backend = OffsetCell()
+        state = make_state(10, 1)
+        events = run(Image.new("RGB", (10, 1), color), state, backend)
+        done = [e for e in events if e["type"] == "audit_done"][-1]
+        self.assertEqual((done["flagged"], done["fixed"], done["remaining"]), (1, 1, 0))
+        aimed = [p for p in backend.painted
+                 if p != target and abs(p[0] - target[0]) <= 4 and abs(p[1] - target[1]) <= 4]
+        self.assertTrue(aimed)
 
     def test_a_colour_is_repaired_before_the_next_colour_starts(self):
         red, green = (220, 20, 20), (20, 220, 20)
