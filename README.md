@@ -82,6 +82,14 @@ angle.
   **Recalibrate all points**.
 - **Read color preview** reads the preview pixel. Type a known color in the game (for
   example 255, 0, 0) and check that it reads about the same.
+- **Auto-correct corners** looks around the four corners you set (up to 30 px away),
+  finds where the canvas edges really are and moves the corners onto them. Set the
+  corners roughly first (F5), keep the whole canvas visible and nothing in front of
+  it (the painter window steps aside by itself), then press the button and check the
+  result with F8. **Undo correction** brings back the corners and fine-tune values you
+  had. The edges are found by the colour step between the canvas and what lies around
+  it, so it works best on an empty or plain canvas edge; if it cannot find a clear
+  straight edge it says so and changes nothing.
 - **Fine-tune corners (px)** nudges each corner by whole pixels when the grid preview
   (F8) is slightly off.
 - **Moving the Roblox window is fine.** When you calibrate with Roblox focused, the
@@ -219,6 +227,8 @@ Everything in the painter window, top to bottom.
 | **Set** (next to each point) | Sets or redoes that one point. |
 | **Calibrate missing points — F5** | Walks you through every point that is not set; becomes **Recalibrate all points** when all are set. |
 | **Read color preview** | Reads the preview pixel so you can check it. |
+| **Auto-correct corners** | Moves the four corners onto the canvas edges found next to them. |
+| **Undo correction** | Restores the corners and fine-tune values from before the last auto-correction. |
 | **Fine-tune corners (px)** | Shows X and Y boxes per corner to nudge the grid by whole pixels. |
 
 **Image**
@@ -273,6 +283,7 @@ to the new folder.
 | *The Roblox window changed size since calibration* | Restore the window size, or **Recalibrate all points**. |
 | *Canvas calibration falls outside the Roblox window* | The window got smaller or the points are old: calibrate again. |
 | *Color …: the preview still shows the wrong color; retrying* | The color panel was closed, or the R, G, B or preview point is off. The painter keeps trying; fix it, or press F6 to pause. |
+| *No clear canvas edge found at the … side* / *The … side of the canvas is not a clear straight edge* | Auto-correct could not separate the canvas from what is around it. Make sure the whole canvas is visible and uncovered, set the corners closer (F5), or use **Fine-tune corners**. Nothing was changed. |
 | *Cells not square: canvas may need N rows. Starting…* (yellow) | The corners you set make cells wider than tall (or the other way round), so the image has a different row count than the game canvas. Rows of the game canvas would be skipped and show as unpainted lines. Painting starts after a few seconds anyway; press F6 to cancel, fix the image size (for example in Photopea) and start again. |
 | *Cells share screen positions* | The cells are smaller than a screen pixel: zoom in, bring the camera closer, or use a smaller grid, then calibrate again. |
 | Many missed cells in the first colors | Normal while the speed is learned; repairs fix them. If it keeps happening, press **Relearn**. |

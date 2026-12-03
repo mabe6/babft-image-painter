@@ -17,6 +17,7 @@ from PIL import Image
 from babft_image_painter.app import (ERROR_COLOR, MAX_GRID, OK_COLOR, WARN_COLOR, PainterApp,
                                      data_dir, migrate_old_state)
 from babft_image_painter.checkpoint import load_state
+from babft_image_painter.tests.test_corners import corners_of, grabber, scene
 from babft_image_painter.tests.test_paint_run import FakeBackend
 from babft_image_painter.windows import enable_dpi_awareness, overlay_flags
 
@@ -616,6 +617,61 @@ class GuiTests(unittest.TestCase):
             flags = overlay_flags(hwnd)
             self.assertEqual(flags & (0x80000 | 0x20 | 0x08000000),
                              0x80000 | 0x20 | 0x08000000)
+
+    # ------------------------------------------------ auto-correct corners
+
+    CANVAS_BOX = (200, 150, 620, 480)
+
+    def set_rough_corners(self):
+        truth = corners_of(self.CANVAS_BOX)
+        rough = [[x + dx, y + dy] for (x, y), (dx, dy)
+                 in zip(truth, [(-5, 4), (6, -5), (4, 6), (-6, -3)])]
+        for name, point in zip(("top_left", "top_right", "bottom_right", "bottom_left"), rough):
+            self.app.state[name] = point
+        return truth, rough
+
+    def test_auto_correct_moves_the_corners_onto_the_canvas_edges(self):
+        truth, _rough = self.set_rough_corners()
+        self.app.state["corner_offsets"]["top_left"] = [2, 1]
+        self.app.grab_screen = grabber(scene(self.CANVAS_BOX))
+
+        self.app.auto_correct_corners()
+
+        for name, point in zip(("top_left", "top_right", "bottom_right", "bottom_left"), truth):
+            self.assertEqual(self.app.state[name], list(point))
+        self.assertTrue(all(offset == [0, 0]
+                            for offset in self.app.state["corner_offsets"].values()))
+        self.assertIn("Corners moved onto the canvas edges", self.app.status_var.get())
+        self.assertEqual(load_state(self.folder / "state.json")[0]["top_left"], list(truth[0]))
+
+    def test_undo_restores_the_corners_and_offsets(self):
+        _truth, rough = self.set_rough_corners()
+        self.app.state["corner_offsets"]["top_left"] = [2, 1]
+        self.app.grab_screen = grabber(scene(self.CANVAS_BOX))
+        self.app.auto_correct_corners()
+
+        self.app.undo_corner_correction()
+
+        self.assertEqual(self.app.state["top_left"], rough[0])
+        self.assertEqual(self.app.state["bottom_right"], rough[2])
+        self.assertEqual(self.app.state["corner_offsets"]["top_left"], [2, 1])
+        self.app.undo_corner_correction()
+        self.assertIn("no corner correction to undo", self.app.status_var.get())
+
+    def test_auto_correct_leaves_the_corners_alone_without_a_clear_edge(self):
+        _truth, rough = self.set_rough_corners()
+        self.app.grab_screen = grabber(scene(self.CANVAS_BOX, background=(206, 107, 194)))
+
+        self.app.auto_correct_corners()
+
+        self.assertEqual(self.app.state["top_left"], rough[0])
+        self.assertIn("No clear canvas edge", self.app.status_var.get())
+        self.assertIsNone(self.app.corners_before)
+
+    def test_auto_correct_needs_four_corners(self):
+        self.app.state["top_left"] = None
+        self.app.auto_correct_corners()
+        self.assertIn("Set the four canvas corners", self.app.status_var.get())
 
 
 if __name__ == "__main__":

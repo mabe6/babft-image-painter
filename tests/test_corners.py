@@ -1,0 +1,127 @@
+import random
+import unittest
+
+from PIL import Image, ImageDraw
+
+from babft_image_painter.corners import CornerError, refine_corners
+
+CANVAS = (206, 107, 194)
+SCREEN = (900, 700)
+
+
+def scene(box, background=(30, 90, 140), noise=0, blocks=0, seed=1, frame=None):
+    """A screen with a canvas filling ``box`` = (left, top, right, bottom)."""
+    random.seed(seed)
+    image = Image.new("RGB", SCREEN, background)
+    pixels = image.load()
+    if noise:
+        for x in range(SCREEN[0]):
+            for y in range(SCREEN[1]):
+                pixels[x, y] = tuple(max(0, min(255, c + random.randint(-noise, noise)))
+                                     for c in background)
+    left, top, right, bottom = box
+    draw = ImageDraw.Draw(image)
+    if frame:
+        draw.rectangle([left - 4, top - 4, right + 3, bottom + 3], fill=frame)
+    draw.rectangle([left, top, right - 1, bottom - 1], fill=CANVAS)
+    for _ in range(blocks):
+        x = random.randrange(left, right - 8)
+        y = random.randrange(top, bottom - 8)
+        draw.rectangle([x, y, x + 7, y + 7],
+                       fill=tuple(random.randrange(256) for _ in range(3)))
+    return image
+
+
+def grabber(image):
+    return lambda left, top, right, bottom: image.crop((left, top, right, bottom))
+
+
+def corners_of(box):
+    left, top, right, bottom = box
+    return ((left, top), (right, top), (right, bottom), (left, bottom))
+
+
+def shifted(corners, deltas):
+    return tuple((x + dx, y + dy) for (x, y), (dx, dy) in zip(corners, deltas))
+
+
+class RefineCornersTests(unittest.TestCase):
+    box = (200, 150, 620, 480)
+
+    def check(self, fix, expected, tolerance=1):
+        for found, truth in zip(fix.corners, expected):
+            self.assertLessEqual(max(abs(found[0] - truth[0]), abs(found[1] - truth[1])),
+                                 tolerance, (fix.corners, expected))
+
+    def test_corners_set_a_few_pixels_off_land_on_the_canvas_edges(self):
+        truth = corners_of(self.box)
+        set_by_player = shifted(truth, [(-7, 5), (6, -4), (-5, 7), (8, 3)])
+        fix = refine_corners(set_by_player, grabber(scene(self.box)))
+        self.assertEqual(fix.corners, truth)
+
+    def test_corners_set_inside_the_canvas_are_moved_out_to_the_edges(self):
+        truth = corners_of(self.box)
+        set_by_player = shifted(truth, [(9, 9), (-9, 9), (-9, -9), (9, -9)])
+        fix = refine_corners(set_by_player, grabber(scene(self.box)))
+        self.assertEqual(fix.corners, truth)
+
+    def test_right_and_bottom_corners_lie_after_the_last_canvas_pixel(self):
+        image = scene(self.box)
+        fix = refine_corners(shifted(corners_of(self.box), [(2, 2)] * 4), grabber(image))
+        right, bottom = fix.corners[2]
+        self.assertEqual(image.getpixel((right - 1, bottom - 1)), CANVAS)
+        self.assertNotEqual(image.getpixel((right, bottom)), CANVAS)
+
+    def test_noisy_background_and_a_painted_canvas(self):
+        truth = corners_of(self.box)
+        image = scene(self.box, noise=18, blocks=700, seed=3)
+        fix = refine_corners(shifted(truth, [(-6, -5), (7, -6), (6, 6), (-5, 7)]),
+                             grabber(image))
+        self.check(fix, truth)
+
+    def test_a_tilted_canvas(self):
+        truth = ((200, 150), (640, 170), (610, 500), (190, 470))
+        image = Image.new("RGB", SCREEN, (30, 90, 140))
+        ImageDraw.Draw(image).polygon(truth, fill=CANVAS)
+        fix = refine_corners(shifted(truth, [(-6, 4), (5, -6), (-4, 5), (6, 5)]),
+                             grabber(image))
+        self.check(fix, truth, tolerance=2)
+
+    def test_a_picture_with_strong_contrast_inside_does_not_hide_the_edge(self):
+        # Black and white cells right behind the border are stronger steps than
+        # the canvas edge; the outermost clear step is the edge.
+        truth = corners_of(self.box)
+        image = scene(self.box)
+        draw = ImageDraw.Draw(image)
+        left, top, right, bottom = self.box
+        for x in range(left + 3, right - 3, 6):
+            draw.rectangle([x, top + 3, x + 2, top + 8], fill=(0, 0, 0))
+            draw.rectangle([x, bottom - 9, x + 2, bottom - 4], fill=(255, 255, 255))
+        for y in range(top + 3, bottom - 3, 6):
+            draw.rectangle([left + 3, y, left + 8, y + 2], fill=(255, 255, 255))
+            draw.rectangle([right - 9, y, right - 4, y + 2], fill=(0, 0, 0))
+        fix = refine_corners(shifted(truth, [(-5, -4), (6, -5), (5, 6), (-4, 5)]),
+                             grabber(image))
+        self.check(fix, truth)
+
+    def test_nothing_changes_without_a_clear_edge(self):
+        flat = Image.new("RGB", SCREEN, (30, 90, 140))
+        with self.assertRaises(CornerError) as caught:
+            refine_corners(corners_of(self.box), grabber(flat))
+        self.assertIn("No clear canvas edge", str(caught.exception))
+
+    def test_corners_far_from_the_canvas_are_refused(self):
+        far = shifted(corners_of(self.box), [(-70, -70), (70, -70), (70, 70), (-70, 70)])
+        with self.assertRaises(CornerError):
+            refine_corners(far, grabber(scene(self.box)))
+
+    def test_it_reports_how_far_each_corner_moved(self):
+        truth = corners_of(self.box)
+        fix = refine_corners(shifted(truth, [(-4, 3), (2, -2), (3, 4), (-2, -3)]),
+                             grabber(scene(self.box)))
+        self.assertEqual(fix.moved, ((4, -3), (-2, 2), (-3, -4), (2, 3)))
+        self.assertTrue(all(count >= 7 for count in fix.agreeing))
+
+
+if __name__ == "__main__":
+    unittest.main()

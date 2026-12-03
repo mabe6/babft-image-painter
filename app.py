@@ -15,13 +15,14 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from . import __version__
 from .checkpoint import CORNERS, MERGE_STRENGTH_MAX, load_state, save_state
 from .controls import CALIBRATION_POINTS, CalibrationSession, HotkeyBridge, point_label
+from .corners import CornerError, refine_corners
 from .geometry import cell_shape, offset_quad
 from .image_data import prepare_image, transparent_cells
 from .logging_config import get_logger, set_file_logging, setup_logging
 from .overlay import GridOverlay, ProgressOverlay
 from .painting import DesktopBackend, run_paint, validate_calibration
 from .windows import (client_screen_bounds, cursor_position, enable_dpi_awareness,
-                      exact_pointer_motion, foreground_window, screen_pixel)
+                      exact_pointer_motion, foreground_window, grab_screen, screen_pixel)
 
 logger = get_logger("app")
 
@@ -67,6 +68,8 @@ class PainterApp:
             logger.warning("Saved state unusable, starting fresh: %s", recovery)
         # Tests inject a fake backend; normally each run gets a fresh one.
         self.backend = backend
+        self.grab_screen = grab_screen  # tests inject a screen snapshot
+        self.corners_before = None  # (corners, offsets) before the last auto-correction
         self.events = queue.Queue()
         self.stop_event, self.running_event = threading.Event(), threading.Event()
         self.worker = None
@@ -179,9 +182,20 @@ class PainterApp:
         # Optional per-corner nudges, hidden until needed.
         self.offsets_open = tk.BooleanVar(value=any(
             any(value) for value in self.state["corner_offsets"].values()))
-        toggle = ttk.Checkbutton(box, text="Fine-tune corners (px)",
+        corner_tools = ttk.Frame(box)
+        corner_tools.grid(row=1, column=0, sticky="ew", pady=(self.GAP, 0))
+        corner_tools.columnconfigure(0, weight=1)
+        toggle = ttk.Checkbutton(corner_tools, text="Fine-tune corners (px)",
                                  variable=self.offsets_open, command=self._show_offsets)
-        toggle.grid(row=1, column=0, sticky="w", pady=(self.GAP, 0))
+        toggle.grid(row=0, column=0, sticky="w")
+        self.fix_corners_button = ttk.Button(corner_tools, text="Auto-correct corners",
+                                             command=self.auto_correct_corners)
+        self.fix_corners_button.grid(row=0, column=1, padx=(0, self.ROW))
+        self.config_widgets.append(self.fix_corners_button)
+        button = ttk.Button(corner_tools, text="Undo", width=6,
+                            command=self.undo_corner_correction)
+        button.grid(row=0, column=2)
+        self.config_widgets.append(button)
         self.offsets_frame = ttk.Frame(box)
         self.offsets_frame.grid(row=2, column=0, sticky="ew", pady=(self.ROW, 0))
         self.corner_offset_vars = {
@@ -588,6 +602,81 @@ class PainterApp:
             return
         self._status(f"The color preview reads RGB {red}, {green}, {blue}. Type a known color "
                      "in the game (e.g. 255, 0, 0) and read it again to check the point.")
+
+    # ------------------------------------------------------- corner correction
+
+    def _window_covers(self, corners):
+        """Does this window sit over the canvas (it would be read as canvas)?"""
+        if self.root.state() != "normal":
+            return False
+        margin = 60
+        left, right = min(p[0] for p in corners) - margin, max(p[0] for p in corners) + margin
+        top, bottom = min(p[1] for p in corners) - margin, max(p[1] for p in corners) + margin
+        x, y = self.root.winfo_rootx(), self.root.winfo_rooty()
+        return (x < right and x + self.root.winfo_width() > left
+                and y < bottom and y + self.root.winfo_height() > top)
+
+    def auto_correct_corners(self):
+        """Move the four set corners onto the canvas edges next to them."""
+        if self._busy():
+            self._status("Corners cannot be corrected while painting", progress=True)
+            return
+        corners = self._canvas_points()
+        if not corners:
+            self._status("Set the four canvas corners first (F5)", error=True)
+            return
+        grid_was_shown = self.grid_overlay.visible
+        if grid_was_shown:
+            self.grid_overlay.hide()  # its dots would be read as canvas
+        covered = self._window_covers(corners)
+        if covered:
+            self.root.withdraw()
+            self.root.update()
+            time.sleep(.2)
+        fix, problem = None, ""
+        try:
+            fix = refine_corners(corners, self.grab_screen)
+        except CornerError as exc:
+            problem = str(exc)
+        except Exception as exc:
+            problem = f"Cannot read the screen: {exc}"
+        finally:
+            if covered:
+                self.root.deiconify()
+        if fix is None:
+            logger.warning("Corner correction refused: %s", problem)
+            self._status(problem, error=True)
+        else:
+            self.corners_before = ({name: self.state[name] for name in CORNERS},
+                                   copy.deepcopy(self.state["corner_offsets"]))
+            for name, point in zip(CORNERS, fix.corners):
+                self.state[name] = list(point)
+            self.state["corner_offsets"] = {name: [0, 0] for name in CORNERS}
+            logger.info("Corners corrected from %s to %s (moved %s, readings agreeing %s)",
+                        corners, fix.corners, fix.moved, fix.agreeing)
+            self._save()
+            self._refresh_all()
+            moves = " · ".join(f"{POINT_NAMES[name]} {dx:+d}, {dy:+d}"
+                               for name, (dx, dy) in zip(CORNERS, fix.moved))
+            self._status(f"Corners moved onto the canvas edges (px): {moves}. "
+                         "F8 shows the grid; Undo correction restores the old corners.")
+        if grid_was_shown:
+            self._show_grid(self._canvas_points() or corners)
+
+    def undo_corner_correction(self):
+        if self._busy():
+            return
+        if self.corners_before is None:
+            self._status("There is no corner correction to undo")
+            return
+        corners, offsets = self.corners_before
+        self.corners_before = None
+        self.state.update(corners)
+        self.state["corner_offsets"] = offsets
+        self._save()
+        self._refresh_all()
+        self._refresh_grid_preview()
+        self._status("The corners are back where you set them")
 
     # ------------------------------------------------------------ grid preview
 
