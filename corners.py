@@ -19,14 +19,17 @@ from .geometry import normalize_quad
 # How far (px) from a set edge the real edge is looked for.
 SEARCH_PX = 30
 # Places along each edge where the edge is read.
-SAMPLES = 11
+SAMPLES = 21
 # Pixels averaged on each side of a candidate edge (and along the edge).
 SIDE_PX = 3
-# A colour step smaller than this (largest channel) is not an edge.
-MIN_STEP = 30
-# Of the steps across an edge, the outermost one at least this share of the
-# strongest counts as the canvas edge.
-OUTER_SHARE = 0.6
+# A colour step smaller than this (largest channel) is not an edge. Low on
+# purpose: a dark canvas next to dark scenery has steps of only 10-20.
+MIN_STEP = 10
+# A candidate this far (px) from a trial line counts as lying on it.
+NEAR_PX = 2
+# Of the trial lines, those on which at least this share of the best line's
+# readings lie compete; the outermost of them is the canvas edge.
+NEARLY_BEST = 0.85
 # A reading this far (px) from the fitted line is dropped.
 INLIER_PX = 1.5
 # Share of the readings that must agree for an edge to count as found.
@@ -95,6 +98,57 @@ def _fit(readings):
     return base, slope, agreeing
 
 
+def _edge_position(profile, t):
+    """Where the colour changes between the pixels t - 1 and t, to a fraction of a pixel.
+
+    The game draws the canvas edge anti-aliased, so one of those two pixels is
+    a mix of the colours on either side; how much of it is canvas moves the
+    edge by up to a pixel.
+    """
+    pixels = [profile.get(t + i) for i in range(-4, 4)]
+    if any(p is None for p in pixels):
+        return t
+    outside = [sum(p[c] for p in pixels[:3]) / 3 for c in range(3)]
+    inside = [sum(p[c] for p in pixels[5:]) / 3 for c in range(3)]
+    channel = max(range(3), key=lambda c: abs(inside[c] - outside[c]))
+    span = inside[channel] - outside[channel]
+    if abs(span) < 1:
+        return t
+    return t + 1 - sum(min(1, max(0, (p[channel] - outside[channel]) / span))
+                       for p in pixels[3:5])
+
+
+def _best_line(samples, search):
+    """Straight line ``offset = a + b * f`` that most of the samples agree on.
+
+    ``samples`` holds ``(f, offsets)``: every clear colour step found across the
+    edge at position ``f`` along it. Weak steps are fine; what counts is that
+    they line up from one end of the edge to the other. Of the lines with
+    nearly as much support as the best one the outermost wins, because
+    whatever is painted inside the canvas lies deeper than its edge. Returns
+    ``(a, b, agreeing)``.
+    """
+    near = [(f, {p for o in offsets
+                 for p in range(math.ceil(o - NEAR_PX), math.floor(o + NEAR_PX) + 1)})
+            for f, offsets in samples]
+    lines = [(sum(round(a + b * f) in hit for f, hit in near), a + b / 2, a, b)
+             for a in range(-search, search + 1) for b in range(-search, search + 1)]
+    best = max(line[0] for line in lines)
+    _, _, a, b = min((line for line in lines if line[0] >= NEARLY_BEST * best),
+                     key=lambda line: (line[1], -line[0]))
+    agreeing = 0
+    for _ in range(3):  # re-centre on the candidates actually found near the line
+        readings = []
+        for f, offsets in samples:
+            o = min(offsets, key=lambda o: abs(o - (a + b * f)))
+            if abs(o - (a + b * f)) <= NEAR_PX:
+                readings.append((f, o))
+        if len(readings) < 3:
+            break
+        a, b, agreeing = _fit(readings)
+    return a, b, agreeing
+
+
 def refine_corners(quad, grab, search: int = SEARCH_PX) -> CornerFix:
     """Move the four set corners onto the canvas edges next to them.
 
@@ -155,21 +209,23 @@ def refine_corners(quad, grab, search: int = SEARCH_PX) -> CornerFix:
                     continue
                 steps[t] = max(abs(sum(a[c] for a in inside) - sum(b[c] for b in outside))
                                / SIDE_PX for c in range(3))
-            strongest = max(steps.values(), default=0.0)
-            if strongest >= MIN_STEP:
-                # The outermost clear step: whatever is painted inside the
-                # canvas lies deeper than the canvas edge itself.
-                peaks = [t for t, step in sorted(steps.items())
-                         if step >= max(MIN_STEP, OUTER_SHARE * strongest)
-                         and step >= steps.get(t - 1, 0) and step > steps.get(t + 1, 0)]
-                readings.append((f, peaks[0] - 0.5))
+            # Every clear step is a candidate; the edge is the line they form.
+            # Profile index 0 is the pixel under ``base``; its boundary lies
+            # ``lead`` px before it along the normal (an axis-aligned canvas).
+            axis = 0 if abs(normal[0]) >= abs(normal[1]) else 1
+            lead = base[axis] % 1 if normal[axis] > 0 else 1 - base[axis] % 1
+            peaks = [_edge_position(profile, t) - lead for t, step in sorted(steps.items())
+                     if step >= MIN_STEP
+                     and step >= steps.get(t - 1, 0) and step > steps.get(t + 1, 0)]
+            if peaks:
+                readings.append((f, peaks))
         edge_name = EDGE_NAMES[edge]
         if len(readings) < max(5, math.ceil(MIN_AGREEING * SAMPLES)):
             raise CornerError(
                 f"No clear canvas edge found at the {edge_name} side (within {search} px of "
                 "the corners you set). Make sure the whole canvas is visible, "
                 "or set the corners again (F5).")
-        offset, slope, agree = _fit(readings)
+        offset, slope, agree = _best_line(readings, search)
         if agree < math.ceil(MIN_AGREEING * SAMPLES):
             raise CornerError(
                 f"The {edge_name} side of the canvas is not a clear straight edge "

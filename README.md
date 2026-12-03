@@ -87,9 +87,11 @@ angle.
   corners roughly first (F5), keep the whole canvas visible and nothing in front of
   it (the painter window steps aside by itself), then press the button and check the
   result with F8. **Undo correction** brings back the corners and fine-tune values you
-  had. The edges are found by the colour step between the canvas and what lies around
-  it, so it works best on an empty or plain canvas edge; if it cannot find a clear
-  straight edge it says so and changes nothing.
+  had. Each side is read at 21 places and the straight line most of them
+  agree on is the edge, so even a weak colour step (a dark picture against dark
+  scenery) is enough. If no such line is found it says so and changes nothing. A
+  straight frame or border outside the canvas can be mistaken for its edge, so
+  always check the result with F8.
 - **Fine-tune corners (px)** nudges each corner by whole pixels when the grid preview
   (F8) is slightly off.
 - **Moving the Roblox window is fine.** When you calibrate with Roblox focused, the

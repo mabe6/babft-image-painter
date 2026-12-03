@@ -18,4 +18,5 @@ dist/
 
 # Local leftovers
 *.png
+!tests/fixtures/*.png
 old_musicnote.py

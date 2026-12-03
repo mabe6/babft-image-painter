@@ -1,3 +1,4 @@
+import os
 import random
 import unittest
 
@@ -121,6 +122,31 @@ class RefineCornersTests(unittest.TestCase):
                              grabber(scene(self.box)))
         self.assertEqual(fix.moved, ((4, -3), (-2, 2), (-3, -4), (2, 3)))
         self.assertTrue(all(count >= 7 for count in fix.agreeing))
+
+
+class RealCanvasTests(unittest.TestCase):
+    """A dark picture on a canvas against varied scenery (trees, water, sky).
+
+    The fixture is a real screenshot, kept only within 40 px of the canvas
+    edges. Its left edge is dark against dark trees: steps of only 12-20.
+    """
+    ORIGIN = (360, 260)                       # screen position of the fixture's corner
+    TRUE = ((402.6, 305.3), (1086.15, 305.3), (1086.15, 844.95), (402.6, 844.95))
+    SET = ((403, 305), (1087, 304), (1087, 843), (407, 840))  # as the player set them
+
+    def grab(self, left, top, right, bottom):
+        ring = Image.open(os.path.join(os.path.dirname(__file__), "fixtures",
+                                       "dark_canvas_ring.png")).convert("RGB")
+        screen = Image.new("RGB", (right - left, bottom - top))
+        screen.paste(ring, (self.ORIGIN[0] - left, self.ORIGIN[1] - top))
+        return screen
+
+    def test_dark_canvas_edge_next_to_dark_scenery_is_found(self):
+        fix = refine_corners(self.SET, self.grab)
+        for found, true in zip(fix.corners, self.TRUE):
+            self.assertLessEqual(abs(found[0] - true[0]), 0.8)
+            self.assertLessEqual(abs(found[1] - true[1]), 0.8)
+        self.assertTrue(all(count >= 15 for count in fix.agreeing))
 
 
 if __name__ == "__main__":
