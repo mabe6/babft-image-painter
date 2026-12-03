@@ -188,7 +188,12 @@ so nothing may cover the canvas).
    to pause.
 4. The game shows colors a little differently than they are typed (lighting, color
    correction). The painter paints each color once on the top-left cell, reads how it
-   looks, and uses that look for all checks.
+   looks, and uses that look for all checks. A look far from the typed color (a stuck
+   channel, for example 255 in blue) is never kept: the color is entered and measured
+   again. When a typed value is within 2 of the previous one, the preview is read a
+   second time after a short wait, because a preview the game has not redrawn yet
+   would look right. Cells that already look right are kept only when they match
+   closely (about 6% of the brightness, at least 3), so dark tints are repainted.
 5. Strokes: rows go left → right, then right → left, holding the button across cells
    of the same color. A stroke may run over one or two cells of a color that is painted
    later, which saves a release and a jump.

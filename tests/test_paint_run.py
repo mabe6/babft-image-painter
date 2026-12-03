@@ -616,6 +616,32 @@ class PaintRunTests(unittest.TestCase):
         self.assertTrue(set(points[:4]).isdisjoint(painted))
         self.assertTrue(set(points[4:]) <= painted)
 
+    def _kept_and_repainted(self, color, look, near):
+        """4x2 canvas: cells 0-2 show the colour's look, cell 3 shows ``near``."""
+        state = make_state(4, 2)
+        state["restart_from_beginning"] = True
+        state["color_probe"] = [[list(color), list(look)]]
+        backend = ToneMappedBackend()
+        points = [map_pixel_center(((0, 0), (40, 0), (40, 20), (0, 20)), x, y, 4, 2)
+                  for y in range(2) for x in range(4)]
+        for point in points[:3]:
+            backend.painted[point] = color
+        backend.painted[points[3]] = near
+        run(Image.new("RGB", (4, 2), color), state, backend)
+        painted = {point for kind, point in backend.events if kind == "paint"}
+        return points, painted
+
+    def test_dark_cell_that_only_looks_close_is_repainted(self):
+        # Dark tints differ visibly at 8 per channel: kept only within 3.
+        points, painted = self._kept_and_repainted((20, 20, 20), (40, 40, 40), (28, 20, 20))
+        self.assertTrue(set(points[:3]).isdisjoint(painted))
+        self.assertIn(points[3], painted)
+
+    def test_bright_cell_within_canvas_tolerance_is_kept(self):
+        points, painted = self._kept_and_repainted((200, 200, 200), (220, 220, 220),
+                                                   (208, 200, 200))
+        self.assertTrue(set(points[:4]).isdisjoint(painted))
+
     def test_full_restart_paints_correct_single_cell_joined_to_larger_component(self):
         color = (40, 120, 200)
         image = Image.new("RGB", (3, 3), (0, 0, 0))
@@ -774,6 +800,18 @@ class PaintRunTests(unittest.TestCase):
         run(stripe_image([first, second]), state, backend)
         self.assertEqual(backend.channels[:2], [(0, 1, 2), (1,)])
         self.assertEqual(state["status"], "finished")
+
+    def test_stale_preview_within_tolerance_is_read_again(self):
+        # The preview still shows the old blue (39) one frame after typing 41,
+        # which passes the 2 tolerance; the field really holds 255.
+        first, second = (46, 88, 39), (46, 98, 41)
+        backend = FakeBackend()
+        backend.swatch_results[second] = [(46, 98, 39), (46, 98, 255), second]
+        state = make_state(2, 1)
+        run(stripe_image([first, second]), state, backend)
+        self.assertIn((2,), backend.channels)
+        self.assertEqual(state["status"], "finished")
+        self.assertEqual(backend.color, second)
 
     def test_swatch_two_off_is_accepted_without_retyping(self):
         color = (30, 136, 229)
@@ -1356,8 +1394,10 @@ class PaintRunTests(unittest.TestCase):
         backend = FakeBackend()
         run(stripe_image([red, green, red]), make_state(3, 1), backend)
 
+        # The first colour of a run is read twice (nothing known about the
+        # preview before it); a colour far from the previous one once.
         self.assertEqual([expected for _point, expected, _tol in backend.swatch_reads],
-                         [red, green])
+                         [red, red, green])
         self.assertTrue(all(position != (5, 5)
                             for position in backend.swatch_positions))
         self.assertEqual(backend.clicks, [])
@@ -2016,16 +2056,65 @@ class ColorProbeTests(unittest.TestCase):
     def test_probe_stops_when_the_cell_never_changes(self):
         class DeadCellBackend(ToneMappedBackend):
             def _paint(self, point):
-                if point != map_pixel_center(((0, 0), (20, 0), (20, 10), (0, 10)),
-                                             0, 0, 2, 1):
+                if point != map_pixel_center(((0, 0), (40, 0), (40, 10), (0, 10)),
+                                             0, 0, 4, 1):
                     super()._paint(point)
 
         backend = DeadCellBackend()
-        state = self.probe_state(2, 1)
-        events = run(stripe_image([(10, 20, 30), (90, 80, 70)]), state, backend)
+        state = self.probe_state(4, 1)
+        colors = [(10, 20, 30), (90, 80, 70), (150, 60, 20), (30, 200, 90)]
+        events = run(stripe_image(colors), state, backend)
         self.assertTrue(any("Color probe stopped" in e.get("message", "")
                             for e in events))
         self.assertEqual(state["color_probe"], [])
+
+    def test_a_missed_probe_click_does_not_end_the_probe(self):
+        class MissesOnce(ToneMappedBackend):
+            refused = 0
+
+            def _paint(self, point):
+                cell0 = map_pixel_center(((0, 0), (40, 0), (40, 10), (0, 10)),
+                                         0, 0, 4, 1)
+                if point == cell0 and self.refused < 3:
+                    self.refused += 1
+                    return
+                super()._paint(point)
+
+        state = self.probe_state(4, 1)
+        colors = [(10, 20, 30), (90, 80, 70), (150, 60, 20), (30, 200, 90)]
+        events = run(stripe_image(colors), state, MissesOnce())
+        self.assertFalse(any("Color probe stopped" in e.get("message", "")
+                             for e in events))
+        self.assertGreaterEqual(len(state["color_probe"]), 2)
+
+    def test_a_look_far_from_the_typed_color_is_measured_again(self):
+        # A channel that stays at 255 (typed value never took) must not become
+        # the colour's look: the colour is entered again.
+        class StuckOnce(ToneMappedBackend):
+            stuck = True
+
+            def enter_rgb(self, fields, color, delay_ms, next_target, channels=(0, 1, 2)):
+                super().enter_rgb(fields, color, delay_ms, next_target, channels)
+                if color == (90, 80, 70) and self.stuck:
+                    self.stuck = False
+                    self.color = (90, 80, 255)
+
+        state = self.probe_state(2, 1)
+        backend = StuckOnce()
+        run(stripe_image([(10, 20, 30), (90, 80, 70)]), state, backend)
+        looks = {tuple(k): tuple(v) for k, v in state["color_probe"]}
+        self.assertLess(abs(looks[(90, 80, 70)][2] - 70), 60)
+        self.assertEqual(backend.colors.count((90, 80, 70)), 2)
+
+    def test_a_saved_look_far_from_the_typed_color_is_dropped(self):
+        a, b = (10, 60, 110), (200, 30, 90)
+        backend = ToneMappedBackend()
+        state = self.probe_state(2, 1)
+        state["color_probe"] = [[list(a), [30, 80, 130]], [list(b), [35, 113, 255]]]
+        state["status"] = "paused"
+        run(stripe_image([a, b]), state, backend)
+        looks = {tuple(k): tuple(v) for k, v in state["color_probe"]}
+        self.assertLess(abs(looks[b][2] - b[2]), 60)
 
     def test_resume_only_probes_colors_it_does_not_know(self):
         a, b = (10, 60, 110), (200, 30, 90)

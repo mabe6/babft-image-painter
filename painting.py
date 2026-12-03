@@ -126,6 +126,10 @@ SWATCH_REDRAW_FRAMES = 3
 SWATCH_POLL_MS = 4
 SWATCH_REDRAW_POLLS = -(-SWATCH_REDRAW_FRAMES * RGB_FRAME_MS // SWATCH_POLL_MS)
 SWATCH_PROBE_RADIUS = 2
+# A preview read that matches only because the old value was already within
+# tolerance proves nothing (the game may not have redrawn yet): it is read
+# again after this many frames.
+SWATCH_CONFIRM_FRAMES = 6
 SWATCH_SAMPLE_RADIUS = 1
 # Never move the pointer onto the colour preview: hovering darkens it and would
 # corrupt the only reliable colour reading we have.
@@ -135,6 +139,19 @@ PROBE_CHANGE_THRESHOLD = 3
 # Range of looks the game can give a typed RGB (tone mapping lifted channels
 # by up to +39 and lowered them by up to 3 in the probe).
 PROBE_LOOK_DROP = 8
+# The game shows a typed RGB within about 40 per channel of it. A look further
+# off means the brush was not that colour (a stuck 255 channel, say): it is
+# never recorded, the colour is entered and probed again.
+PROBE_LOOK_MAX_DELTA = 60
+PROBE_LOOK_RETRIES = 2
+# The top-left cell may fail to change a few times (a missed click) before the
+# probe is given up for the run.
+PROBE_MAX_MISSES = 3
+# Keeping a cell that already looks right: a visible difference is about 6% of
+# the brightness, so dark colours are matched tightly, bright ones up to the
+# canvas tolerance.
+SKIP_TOLERANCE_MIN = 3
+SKIP_TOLERANCE_RATIO = 0.06
 PROBE_LOOK_LIFT = 45
 AUDIT_SETTLE_MS = 60
 # Each colour check first reads after this short wait. A read that comes too
@@ -1208,6 +1225,17 @@ def estimate_seconds_left(totals, units_left, colors_left):
     return units_left * per_unit + colors_left * per_color
 
 
+def _skip_tolerance(look, ceiling):
+    """How close an existing cell must be to a colour's look to be kept."""
+    if look is None:
+        return ceiling
+    return min(ceiling, max(SKIP_TOLERANCE_MIN, round(max(look) * SKIP_TOLERANCE_RATIO)))
+
+
+def _look_plausible(color, look):
+    return all(abs(int(l) - int(c)) <= PROBE_LOOK_MAX_DELTA for l, c in zip(look, color))
+
+
 def _within(sample, expected, tolerance):
     return all(abs(int(a) - int(b)) <= tolerance for a, b in zip(sample, expected))
 
@@ -1294,10 +1322,14 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
     for entry in state.get("color_probe") or ():
         try:
             expected, rendered = entry
-            measured_signatures[tuple(int(v) for v in expected)] = tuple(
-                int(v) for v in rendered)
+            expected = tuple(int(v) for v in expected)
+            rendered = tuple(int(v) for v in rendered)
         except (TypeError, ValueError):
             continue
+        # A look saved by an earlier run from a wrongly entered colour is
+        # measured again, not trusted.
+        if _look_plausible(expected, rendered):
+            measured_signatures[expected] = rendered
     color_probe_enabled = bool(settings.get("color_probe", True))
     # Cells whose paint visibly landed but still look off after a repair that
     # changed nothing: accepted as this colour's local look, never repainted
@@ -1456,6 +1488,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             last_progress = now
 
     active_color = None
+    preview_seen = None
 
     def set_color(color, park):
         """Enter RGB, park the pointer and verify the colour on the swatch.
@@ -1466,7 +1499,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         without limit (slower each time) and never painted with until it does;
         a pause (F6/F7) ends the loop.
         """
-        nonlocal active_color
+        nonlocal active_color, preview_seen
         if active_color == color:
             return
         # Type only the channels that differ from what the fields already
@@ -1504,6 +1537,16 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             actual = backend.read_swatch(swatch, 0, color, SWATCH_TOLERANCE)
             wrong = tuple(i for i in range(3)
                           if abs(actual[i] - color[i]) > SWATCH_TOLERANCE)
+            if not wrong and (preview_seen is None or any(
+                    abs(preview_seen[i] - color[i]) <= SWATCH_TOLERANCE for i in channels)):
+                # The old preview already matched a typed channel, so a preview
+                # the game has not redrawn yet reads the same: look again.
+                backend.wait(SWATCH_CONFIRM_FRAMES * pace.rgb_frame)
+                check_stop()
+                actual = backend.read_swatch(swatch, 0, color, SWATCH_TOLERANCE)
+                wrong = tuple(i for i in range(3)
+                              if abs(actual[i] - color[i]) > SWATCH_TOLERANCE)
+            preview_seen = actual
             logger.info(
                 "RGB input readback color=%s attempt=%d channels=%s actual=%s "
                 "wrong_channels=%s enter_ms=%.1f total_elapsed_ms=%.1f",
@@ -2122,7 +2165,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         return summary
 
     probe = {"before": None, "dead": False, "done": 0, "total": 0,
-             "measured": 0, "cell0": None}
+             "measured": 0, "cell0": None, "misses": 0}
 
     def probe_changed(first, second):
         return max(abs(a - b) for a, b in zip(first, second)) > PROBE_CHANGE_THRESHOLD
@@ -2137,6 +2180,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
     def probe_record(color, look):
         measured_signatures[color] = look
         probe["measured"] += 1
+        probe["misses"] = 0
         logger.info("Color probe %s/%s: typed=%s looks=%s delta=%s",
                     probe["done"] + 1, probe["total"], color, look,
                     tuple(look[i] - color[i] for i in range(3)))
@@ -2152,6 +2196,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         When a colour looks exactly like the previous one, a contrasting
         colour is painted in between to prove the click landed.
         """
+        nonlocal active_color
         if probe["dead"]:
             return
         park = _audit_park(canvas_box(), backend, swatch, fields)
@@ -2181,12 +2226,14 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 if probe_changed(middle, before):
                     break
             if not probe_changed(middle, before):
-                warn("Color probe stopped: the top-left cell does not change "
-                     "when painted. Check that the paint tool is equipped and "
-                     "the canvas calibration is right.")
                 logger.warning("Color probe: cell 0 stayed %s after painting %s "
                                "and contrast %s", before, color, contrast)
-                probe["dead"] = True
+                probe["misses"] += 1
+                if probe["misses"] >= PROBE_MAX_MISSES:
+                    warn("Color probe stopped: the top-left cell does not change "
+                         "when painted. Check that the paint tool is equipped and "
+                         "the canvas calibration is right.")
+                    probe["dead"] = True
                 probe["before"] = probe["cell0"] = middle
                 return
             before = middle
@@ -2200,6 +2247,22 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                                "no look recorded", color, after)
                 probe_finish(after)
                 return
+        for _retry in range(PROBE_LOOK_RETRIES):
+            if _look_plausible(color, after):
+                break
+            # The brush was not this colour (a typed channel read back late or
+            # stuck): enter all three again and look once more.
+            logger.warning("Color probe: %s looks %s, far from what was typed; "
+                           "entering it again", color, after)
+            active_color = None
+            before = after
+            paint(color)
+            after = look()
+        if not _look_plausible(color, after):
+            logger.warning("Color probe: %s still looks %s; no look recorded",
+                           color, after)
+            probe_finish(after)
+            return
         probe_record(color, after)
 
     def probe_from_scan(color, reading):
@@ -2207,14 +2270,19 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         colour's strokes and read in its first audit scan, so no separate
         park, settle and read is needed. An unchanged cell (missed click, or
         the same look as the previous colour) falls back to the full probe."""
+        nonlocal active_color
         if probe["dead"]:
             return
         before = probe["before"]
         if before is not None and probe_changed(reading, before):
-            events.put({"type": "color_probe_progress", "done": probe["done"],
-                        "total": probe["total"], "color": color})
-            probe_record(color, reading)
-            return
+            if _look_plausible(color, reading):
+                events.put({"type": "color_probe_progress", "done": probe["done"],
+                            "total": probe["total"], "color": color})
+                probe_record(color, reading)
+                return
+            # The strokes of this colour were painted with another brush
+            # colour: the probe enters it again, the audit then repairs them.
+            active_color = None
         probe_color(color)
 
     baseline = None
@@ -2263,8 +2331,9 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             # Kept only when it already shows its colour's measured look (or
             # its RGB, for a colour without a look).
             target = intended[index]
-            return classify(pixel, target, measured_signatures.get(target),
-                            color_tolerance) == OK
+            look = measured_signatures.get(target)
+            return classify(pixel, target, look,
+                            _skip_tolerance(look, color_tolerance)) == OK
 
         if force_restart:
             state["next_index"] = 0
