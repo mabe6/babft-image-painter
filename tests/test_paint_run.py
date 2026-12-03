@@ -12,7 +12,7 @@ from babft_image_painter.checkpoint import default_state
 from babft_image_painter.geometry import map_pixel_center
 from babft_image_painter.painting import (
     AUDIT_EARLY_SETTLE_MS, AUDIT_EARLY_STALE_MIN, AUDIT_SETTLE_MS,
-    PACE_START_INTERVAL_MS, RGB_SET_MAX_ATTEMPTS, SWATCH_TOLERANCE, DesktopBackend,
+    PACE_START_INTERVAL_MS, SWATCH_TOLERANCE, DesktopBackend,
     PaintInterrupted, PaintPace,
     _audit_read_radius, _dominant_exact_rgb, dropped_streaks, estimate_seconds_left,
     run_paint, validate_calibration, work_units,
@@ -793,35 +793,46 @@ class PaintRunTests(unittest.TestCase):
         self.assertEqual(backend.channels[:2], [(0, 1, 2), (0,)])
         self.assertEqual(state["status"], "finished")
 
-    def test_a_color_that_never_verifies_pauses_before_painting_it(self):
+    def test_a_color_that_never_verifies_is_retried_until_paused_and_never_painted(self):
         color = (30, 136, 229)
-        backend = FakeBackend()
-        backend.swatch_results[color] = [(102, 85, 85)] * RGB_SET_MAX_ATTEMPTS
-        state = make_state(1, 1)
+        stop = threading.Event()
 
-        events = run(Image.new("RGB", (1, 1), color), state, backend)
+        class NeverMatches(FakeBackend):
+            def read_swatch(self, point, settle_ms=0, expected=None, tolerance=0):
+                if len(self.swatch_reads) >= 12:
+                    stop.set()  # the person presses F6
+                return super().read_swatch(point, settle_ms, expected, tolerance)
+
+        backend = NeverMatches()
+        backend.swatch_results[color] = [(102, 85, 85)] * 100
+        state = make_state(1, 1)
+        events = queue.Queue()
+        with tempfile.TemporaryDirectory() as folder:
+            run_paint(state, Image.new("RGB", (1, 1), color), backend, stop, events,
+                      Path(folder) / "state.json")
 
         self.assertEqual(state["status"], "paused")
-        self.assertEqual(len(backend.swatch_reads), RGB_SET_MAX_ATTEMPTS)
-        self.assertEqual(len(backend.colors), RGB_SET_MAX_ATTEMPTS)
+        self.assertGreater(len(backend.swatch_reads), 5)  # no longer stops at five tries
         self.assertNotIn(map_pixel_center(
             ((0, 0), (10, 0), (10, 10), (0, 10)), 0, 0, 1, 1), backend.painted)
-        stopped = [event for event in events if event["type"] == "stopped"]
-        self.assertEqual(len(stopped), 1)
-        self.assertIn("could not be set", stopped[0]["message"])
-        self.assertIn("F6", stopped[0]["message"])
-        self.assertFalse(any(event["type"] == "error" for event in events))
+        drained = []
+        while not events.empty():
+            drained.append(events.get_nowait())
+        self.assertTrue(any(event["type"] == "warning" and "retrying" in event["message"]
+                            for event in drained))
+        self.assertFalse(any(event["type"] == "error" for event in drained))
+        self.assertTrue(any(wait >= 100 for wait in backend.waits))  # backs off
 
     def test_a_color_that_verifies_on_a_later_try_is_painted(self):
         color = (30, 136, 229)
         backend = FakeBackend()
-        backend.swatch_results[color] = [(102, 85, 85)] * (RGB_SET_MAX_ATTEMPTS - 1)
+        backend.swatch_results[color] = [(102, 85, 85)] * 7
         state = make_state(1, 1)
 
         run(Image.new("RGB", (1, 1), color), state, backend)
 
         self.assertEqual(state["status"], "finished")
-        self.assertEqual(len(backend.colors), RGB_SET_MAX_ATTEMPTS)
+        self.assertEqual(len(backend.colors), 8)
         self.assertEqual(list(backend.painted.values()), [color])
 
     def test_missing_swatch_warns_once_and_paints_without_reads(self):
@@ -1104,9 +1115,7 @@ class PaintRunTests(unittest.TestCase):
         events = run(Image.new("RGB", (3, 1), color), make_state(3, 1), backend)
 
         paint_points = {point for kind, point in backend.events if kind == "paint"}
-        first_cell = map_pixel_center(((0, 0), (30, 0), (30, 10), (0, 10)), 0, 0, 3, 1)
-        self.assertTrue({(first_cell[0] - 1, first_cell[1]),
-                         (first_cell[0] + 1, first_cell[1])} & paint_points)
+        self.assertTrue({(target[0] - 1, target[1]), (target[0] + 1, target[1])} & paint_points)
         self.assertEqual(
             [event["remaining"] for event in events
              if event["type"] == "color_audit_done"][0], 0)
@@ -1222,19 +1231,15 @@ class PaintRunTests(unittest.TestCase):
         target = map_pixel_center(((0, 0), (20, 0), (20, 10), (0, 10)), 1, 0, 2, 1)
 
         class StubbornCell(FakeBackend):
-            # The cell takes paint only on the 4th try (pace still too fast).
-            tries = 0
-
+            # The cell takes paint only once the final scan has been read:
+            # two baseline reads, three colour audits, then the final scan.
             def _paint(self, point):
+                scans = sum(1 for event in self.events if event[0] == "read_cells")
                 near = abs(point[0] - target[0]) <= 4 and abs(point[1] - target[1]) <= 4
-                if point == target:
-                    StubbornCell.tries += 1
-                    if StubbornCell.tries < 4:
-                        return
-                elif near and StubbornCell.tries < 3:
-                    return  # a press aimed at another part of the cell
-                elif near:
-                    point = target  # that press paints the whole cell
+                if near and scans < 6:
+                    return
+                if near:
+                    point = target  # a press aimed at another part paints the whole cell
                 super()._paint(point)
 
         backend = StubbornCell()
@@ -1275,6 +1280,49 @@ class PaintRunTests(unittest.TestCase):
         aimed = [p for p in backend.painted
                  if p != target and abs(p[0] - target[0]) <= 4 and abs(p[1] - target[1]) <= 4]
         self.assertTrue(aimed)
+
+    def test_repair_paints_only_the_flagged_cell_not_its_correct_neighbours(self):
+        color = (60, 90, 120)
+        points = [map_pixel_center(((0, 0), (100, 0), (100, 10), (0, 10)), x, 0, 10, 1)
+                  for x in range(10)]
+        target = points[5]
+
+        class MissOnce(FakeBackend):
+            missed = False
+
+            def _paint(self, point):
+                if point == target and not self.missed:
+                    self.missed = True
+                    return
+                super()._paint(point)
+
+        backend = MissOnce()
+        run(Image.new("RGB", (10, 1), color), make_state(10, 1), backend)
+        self.assertEqual(backend.painted[target], color)
+        for point in points:
+            if point != target:
+                self.assertEqual(backend.events.count(("paint", point)), 1, point)
+
+    def test_a_one_colour_picture_learns_the_pace_while_it_is_painted(self):
+        color = (60, 90, 120)
+        backend = FakeBackend()
+        state = make_state(40, 30)
+        with self.assertLogs("babft_painter.painting", level="INFO") as logs:
+            run(Image.new("RGB", (40, 30), color), state, backend)
+        paces = [line for line in logs.output if "Paint pace (60, 90, 120)" in line]
+        self.assertGreaterEqual(len(paces), 2)  # once per chunk, not once per colour
+        self.assertEqual(state["status"], "finished")
+        self.assertEqual(len(backend.painted), 40 * 30)
+
+    def test_long_strokes_split_at_row_ends_and_short_tails_stay(self):
+        from babft_image_painter.painting import _split_strokes
+        rows = [[(x if y % 2 == 0 else 9 - x, y, True) for x in range(10)] for y in range(10)]
+        serpentine = [[step for row in rows for step in row]]
+        head, rest = _split_strokes(serpentine, 25)
+        self.assertEqual([sum(len(stroke) for stroke in part) for part in (head, rest)],
+                         [30, 70])  # cut after a whole row
+        self.assertEqual(head[-1][-1][:2], (9, 2))
+        self.assertEqual(_split_strokes(serpentine, 95), (serpentine, []))  # short tail stays
 
     def test_a_colour_is_repaired_before_the_next_colour_starts(self):
         red, green = (220, 20, 20), (20, 220, 20)

@@ -202,3 +202,11 @@ def cell_centers(
                                     columns, rows)
             centers.append((row, column, x, y))
     return centers
+
+
+def cell_shape(points, columns, rows):
+    """Average cell size on screen as ``(width_px, height_px)`` for a calibrated quad."""
+    top_left, top_right, bottom_right, bottom_left = points
+    width = (math.dist(top_left, top_right) + math.dist(bottom_left, bottom_right)) / 2
+    height = (math.dist(top_left, bottom_left) + math.dist(top_right, bottom_right)) / 2
+    return width / columns, height / rows

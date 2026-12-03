@@ -15,7 +15,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from . import __version__
 from .checkpoint import CORNERS, MERGE_STRENGTH_MAX, load_state, save_state
 from .controls import CALIBRATION_POINTS, CalibrationSession, HotkeyBridge, point_label
-from .geometry import offset_quad
+from .geometry import cell_shape, offset_quad
 from .image_data import prepare_image, transparent_cells
 from .logging_config import get_logger, set_file_logging, setup_logging
 from .overlay import GridOverlay, ProgressOverlay
@@ -37,6 +37,11 @@ MAX_GRID = 400
 ETA_FALLBACK_SECONDS = 15
 ERROR_COLOR = "#ff6b6b"  # problems show red on the overlay
 OK_COLOR = "#78f5b6"
+WARN_COLOR = "#ffd166"  # worth a look, but painting goes on
+# Cells whose width and height differ more than this are not square, which
+# means the image has a different row count than the game canvas.
+CELL_SHAPE_TOLERANCE = .02
+WARN_START_DELAY_MS = 4000
 OVERLAY_REFRESH_SECONDS = .25  # how often a running overlay is redrawn
 GREY = "#5a5a5a"
 HOTKEYS = "F5 calibrate · F6 start/pause · F7 stop · F8 grid preview"
@@ -87,6 +92,8 @@ class PainterApp:
         self._build_ui()
         self._match_grid_to_image()
         self.overlay = ProgressOverlay(root)
+        self.pending_start = None
+        self.warn_delay_ms = WARN_START_DELAY_MS
         self.grid_overlay = GridOverlay(root)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.report_callback_exception = self._report_error
@@ -504,7 +511,8 @@ class PainterApp:
         return self.running_event.is_set() or (self.worker is not None
                                                and self.worker.is_alive())
 
-    def _status(self, text, *, progress=False, only_if_changed=False, error=False):
+    def _status(self, text, *, progress=False, only_if_changed=False, error=False,
+                warning=False):
         self.status_var.set(text)
         if not hasattr(self, "overlay"):
             return
@@ -522,7 +530,8 @@ class PainterApp:
                     f"{text}  |  {keys}")
         if only_if_changed and text == self.overlay.last_message:
             return
-        self.overlay.show(text, color=ERROR_COLOR if error else OK_COLOR,
+        self.overlay.show(text, color=ERROR_COLOR if error else WARN_COLOR if warning
+                          else OK_COLOR,
                           target_window=self.target_window or self.capture_window,
                           avoid=self._avoid_areas())
 
@@ -870,6 +879,10 @@ class PainterApp:
     # --------------------------------------------------------------- painting
 
     def toggle_paint(self, foreground=None):
+        if self.pending_start is not None:
+            self._cancel_pending_start()
+            self._status("Start cancelled — press F6 to start", progress=True)
+            return
         if self._busy():
             self.stop_event.set()
             self.cancel_requested = False
@@ -904,6 +917,38 @@ class PainterApp:
         except Exception as exc:
             logger.info("Not starting: %s", exc)
             self._status(str(exc), error=True)
+            return
+        warning = self._cell_shape_warning()
+        if warning and self.warn_delay_ms > 0:
+            # Yellow note, then painting starts anyway; F6 in the meantime cancels.
+            self._status(warning, warning=True)
+            self.pending_start = self.root.after(
+                self.warn_delay_ms,
+                lambda: self._begin_paint(hwnd, image, skip, backend, moved))
+            return
+        self._begin_paint(hwnd, image, skip, backend, moved)
+
+    def _cancel_pending_start(self):
+        if self.pending_start is not None:
+            self.root.after_cancel(self.pending_start)
+            self.pending_start = None
+
+    def _cell_shape_warning(self):
+        columns, rows = self.state["columns"], self.state["rows"]
+        corners = offset_quad(tuple(tuple(self.state[name]) for name in (
+            "top_left", "top_right", "bottom_right", "bottom_left")),
+            self.state.get("corner_offsets", {}))
+        width, height = cell_shape(corners, columns, rows)
+        if abs(width - height) <= CELL_SHAPE_TOLERANCE * max(width, height):
+            return ""
+        suggested = round(rows * height / width)
+        logger.warning("Cells are %.2f x %.2f px (not square): the canvas may have "
+                       "%s rows, the image has %s", width, height, suggested, rows)
+        return f"Cells not square: canvas may need {suggested} rows. Starting…"
+
+    def _begin_paint(self, hwnd, image, skip, backend, moved):
+        self.pending_start = None
+        if self.closing:
             return
         self.calibration.cancel()
         # The colour checks read the screen: nothing may cover the canvas.
@@ -1078,6 +1123,7 @@ class PainterApp:
         elif key == "f8":
             self.toggle_grid_preview()
         elif key == "f7":
+            self._cancel_pending_start()
             self.cancel_requested = self._busy()
             self.stop_event.set()
             self.calibration.cancel()
@@ -1147,6 +1193,7 @@ class PainterApp:
         if self.closing:
             return
         self.closing = True
+        self._cancel_pending_start()
         self.calibration.cancel()
         self.stop_event.set()
         if self.hotkeys:

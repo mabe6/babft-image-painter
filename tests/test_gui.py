@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from babft_image_painter.app import (ERROR_COLOR, MAX_GRID, OK_COLOR, PainterApp, data_dir,
-                                     migrate_old_state)
+from babft_image_painter.app import (ERROR_COLOR, MAX_GRID, OK_COLOR, WARN_COLOR, PainterApp,
+                                     data_dir, migrate_old_state)
 from babft_image_painter.checkpoint import load_state
 from babft_image_painter.tests.test_paint_run import FakeBackend
 from babft_image_painter.windows import enable_dpi_awareness, overlay_flags
@@ -37,6 +37,7 @@ class GuiTests(unittest.TestCase):
         self.root = tk.Tk()
         self.root.geometry("+40+40")
         self.app = PainterApp(self.root, self.folder / "state.json", hotkeys=False)
+        self.app.warn_delay_ms = 0  # the yellow-warning wait has its own tests
         self.root.update()
 
     def tearDown(self):
@@ -376,6 +377,58 @@ class GuiTests(unittest.TestCase):
         self.assertIsNone(self.app.worker)
         self.assertIn("missing: Color preview", self.app.status_var.get())
         self.assertEqual(self.app.state["status"], "idle")
+
+    def start_with_corners(self, size, corners):
+        self.app.backend = FakeBackend()
+        self.app.backend.area_reach = 1000
+        self.app.state.update(corners, **PANEL)
+        self.app.state["paint_settings"] = {"color_probe": False}
+        self.load(self.image("shape.png", size))
+        with patch("babft_image_painter.app.client_screen_bounds",
+                   return_value=(0, 0, 800, 600)), \
+                patch("babft_image_painter.app.exact_pointer_motion",
+                      return_value=nullcontext()):
+            self.app.toggle_paint((9, "Roblox"))
+
+    def test_cells_that_are_not_square_warn_in_yellow_then_start_anyway(self):
+        self.app.warn_delay_ms = 150
+        shown = []
+        original = self.app.overlay.show
+        with patch.object(self.app.overlay, "show",
+                          side_effect=lambda text, color="", **kw: (
+                              shown.append((text, color)), original(text, color=color, **kw))):
+            # 100 x 100 px canvas, 4 x 3 cells: 25 x 33 px cells, not square.
+            self.start_with_corners((4, 3), CORNERS)
+            self.assertIsNone(self.app.worker)
+            self.assertIn("Cells not square", shown[-1][0])
+            self.assertEqual(shown[-1][1], WARN_COLOR)
+            with patch("babft_image_painter.app.client_screen_bounds",
+                       return_value=(0, 0, 800, 600)), \
+                    patch("babft_image_painter.app.exact_pointer_motion",
+                          return_value=nullcontext()):
+                deadline = time.monotonic() + 20
+                while (self.app.worker is None or self.app._busy()) \
+                        and time.monotonic() < deadline:
+                    self.root.update()
+                    time.sleep(.01)
+        self.drain()
+        self.assertEqual(self.app.state["status"], "finished")
+
+    def test_square_cells_start_at_once_and_f6_cancels_the_wait(self):
+        self.app.warn_delay_ms = 5000
+        self.start_with_corners((4, 4), CORNERS)  # 25 x 25 px cells
+        self.assertIsNotNone(self.app.worker)
+        self.app.stop_event.set()
+        self.app.worker.join(20)
+        self.drain()
+        self.app.worker = None
+        self.app.running_event.clear()
+        self.app.state.update(next_index=0, status="idle")
+        self.start_with_corners((4, 3), CORNERS)
+        self.assertIsNotNone(self.app.pending_start)
+        self.app.toggle_paint((9, "Roblox"))
+        self.assertIsNone(self.app.pending_start)
+        self.assertIn("Start cancelled", self.app.status_var.get())
 
     def test_a_whole_run_from_f6_to_finished(self):
         backend = FakeBackend()

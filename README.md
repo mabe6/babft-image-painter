@@ -148,7 +148,8 @@ Changing the grid, the merge settings or the transparency settings starts the pa
 **Speed.** The painter learns how fast your game can take input — the drag speed in
 milliseconds per pixel, the click length and the wait while typing a color — and
 shows it on the *Speed* line. The first run starts at a safe 3 ms/px and speeds up
-after every clean color until cells start to be missed, then settles just below
+after every clean color (and after every few hundred cells of a big color, so a
+one-color picture speeds up while it is painted) until cells start to be missed, then settles just below
 that. The result is saved together with the limit it found. Later runs try a little
 faster now and then and slow down as soon as cells are missed. A miss at a speed that
 already worked is treated as lag: the painter slows down for one color and goes
@@ -181,9 +182,10 @@ so nothing may cover the canvas).
    possible with the previous one, so fewer fields have to be retyped.
 2. The canvas is read twice; cells that already show their color are skipped.
 3. For each color the painter types R, G and B (End, Backspace ×4, Delete ×3, the
-   digits, Enter) and reads the color preview. A wrong channel is typed again. If the
-   preview is still wrong after 5 tries, the run **pauses** with a message; fix the
-   panel or the points and press F6.
+   digits, Enter) and reads the color preview. A wrong channel is typed again, with no
+   limit, waiting a little longer after each try. After the fifth try a warning
+   says the preview is still wrong: check the panel and the points (F5), or press F6
+   to pause.
 4. The game shows colors a little differently than they are typed (lighting, color
    correction). The painter paints each color once on the top-left cell, reads how it
    looks, and uses that look for all checks.
@@ -265,7 +267,8 @@ to the new folder.
 | *Calibrate first (1) — missing: …* | Set the listed points with F5. |
 | *The Roblox window changed size since calibration* | Restore the window size, or **Recalibrate all points**. |
 | *Canvas calibration falls outside the Roblox window* | The window got smaller or the points are old: calibrate again. |
-| *Paused — color … could not be set* | The color panel was closed, or the R, G, B or preview point is off. Fix it and press F6. |
+| *Color …: the preview still shows the wrong color; retrying* | The color panel was closed, or the R, G, B or preview point is off. The painter keeps trying; fix it, or press F6 to pause. |
+| *Cells not square: canvas may need N rows. Starting…* (yellow) | The corners you set make cells wider than tall (or the other way round), so the image has a different row count than the game canvas. Rows of the game canvas would be skipped and show as unpainted lines. Painting starts after a few seconds anyway; press F6 to cancel, fix the image size (for example in Photopea) and start again. |
 | *Cells share screen positions* | The cells are smaller than a screen pixel: zoom in, bring the camera closer, or use a smaller grid, then calibrate again. |
 | Many missed cells in the first colors | Normal while the speed is learned; repairs fix them. If it keeps happening, press **Relearn**. |
 | Paint lands next to the cells | Check with F8 and use **Fine-tune corners**. Turn Shift Lock off — it pulls the mouse to the center. Keep the camera still. |

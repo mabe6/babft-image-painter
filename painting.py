@@ -33,7 +33,8 @@ RGB_INPUT_DELAY_MS = 1
 RGB_ARRIVAL_TIMEOUT_MS = 50
 # Tries to get one colour into the RGB fields before the run pauses (~5% of
 # entries fail at random; a closed colour panel fails every time).
-RGB_SET_MAX_ATTEMPTS = 5
+RGB_RETRY_BACKOFF_FROM = 5  # attempts after this one wait a little longer each time
+RGB_RETRY_WAIT_MAX_MS = 1000
 # Backspaces sent before typing an RGB value (fields hold at most "255").
 RGB_FIELD_CLEAR_KEYS = 4
 BASELINE_SCAN_ATTEMPTS = 5
@@ -92,6 +93,11 @@ PRESS_MAX_HOLD_MS = 60.0
 PACE_TRADE_DRAG_CELLS = 400
 PACE_TRADE_JUMP_CELLS = 100
 PACE_TRADE_MIN_CELLS = 50
+# A colour with more cells than this is painted in chunks of that many (one
+# measured sample each): the pace is judged after every chunk instead of once
+# per colour, so a one-colour picture speeds up while it is painted. Chunks
+# double while the pace stays put, up to this many samples.
+PACE_CHUNK_MAX_SAMPLES = 8
 # A rate this bad is not worth measuring out: back off at once.
 PACE_RUIN_MISSES = 8
 PACE_RUIN_RATE = 0.1
@@ -544,6 +550,27 @@ def _cell_size_px(width, height, rectangle):
 
 def _audit_read_radius(width, height, rectangle):
     return 1 if _cell_size_px(width, height, rectangle) >= 3 else 0
+
+
+def _split_strokes(strokes, size):
+    """First strokes holding about ``size`` steps, and the rest.
+
+    A long stroke is cut at the end of a row (or at a stroke end), so a
+    one-colour picture drawn as one serpentine drag still splits. A tail of
+    at most half a chunk stays with the chunk: a check on a few cells says
+    nothing about the pace.
+    """
+    steps = 0
+    for position, stroke in enumerate(strokes):
+        for step, (_column, row, _new) in enumerate(stroke):
+            steps += 1
+            at_end = step + 1 == len(stroke)
+            if steps >= size and (at_end or stroke[step + 1][1] != row):
+                rest = ([stroke[step + 1:]] if not at_end else []) + strokes[position + 1:]
+                if sum(len(other) for other in rest) <= size // 2:
+                    return strokes, []
+                return strokes[:position] + [stroke[:step + 1]], rest
+    return strokes, []
 
 
 class PaintInterrupted(Exception):
@@ -1254,7 +1281,6 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
     max_audit_rounds = int(settings.get("max_audit_rounds", MAX_AUDIT_ROUNDS))
     start_interval_ms = float(settings.get("drag_event_interval_ms", PACE_START_INTERVAL_MS))
     rgb_input_delay_ms = max(1, int(settings.get("rgb_input_delay_ms", RGB_INPUT_DELAY_MS)))
-    rgb_set_max_attempts = int(settings.get("rgb_set_max_attempts", RGB_SET_MAX_ATTEMPTS))
 
     # Keep the patch no wider than one calibrated cell.
     read_radius = _audit_read_radius(width, height, rectangle)
@@ -1436,8 +1462,9 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
 
         The pointer is already away from the swatch (enter_rgb ends on the
         park point). Each retry rewrites only the channels that the swatch
-        still reports as wrong. If the colour never verifies, the run pauses
-        (ColorInputFailed) before painting anything with it.
+        still reports as wrong. A colour that does not verify is retried
+        without limit (slower each time) and never painted with until it does;
+        a pause (F6/F7) ends the loop.
         """
         nonlocal active_color
         if active_color == color:
@@ -1450,7 +1477,20 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         # The caller moves to the first target immediately before pressing paint.
         rgb_exit = (park if swatch is None
                     else _audit_park(canvas_box(), backend, swatch, fields))
-        for attempt in range(1, rgb_set_max_attempts + 1):
+        attempt = 0
+        while True:
+            # No limit: a colour that never verifies is a wrong calibration or a
+            # closed panel, and the person decides when to stop (F6 / F7).
+            attempt += 1
+            check_stop()
+            if attempt > RGB_RETRY_BACKOFF_FROM:
+                if attempt == RGB_RETRY_BACKOFF_FROM + 1:
+                    warn(f"Color {color}: the preview still shows the wrong color; "
+                         "retrying until it matches (F6 pauses). Check the R, G, B "
+                         "and preview points (F5).")
+                backend.wait(min(RGB_RETRY_WAIT_MAX_MS,
+                                 100 * (attempt - RGB_RETRY_BACKOFF_FROM)))
+                check_stop()
             attempt_started = time.perf_counter()
             backend.rgb_input_delay_ms = rgb_input_delay_ms
             if hasattr(backend, "rgb_frame_ms"):
@@ -1480,18 +1520,13 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 # The fields hold the typed value; the preview is only close.
                 active_color = color
                 return
-            # Retry only the channels the swatch says are wrong.
-            channels = wrong
+            # The fields' content is unknown now (also if the run is paused
+            # before the next try): the next colour retypes all three.
+            active_color = None
+            # Retry the channels the swatch says are wrong; every third try
+            # all three, in case the preview is misread rather than the typing.
+            channels = wrong if attempt % 3 else (0, 1, 2)
             rgb_exit = _audit_park(canvas_box(), backend, swatch, fields)
-        # The fields' content is unknown now: retype all three next time.
-        active_color = None
-        logger.error("RGB input failed: requested=%s swatch=%s after %s attempts",
-                     color, actual, rgb_set_max_attempts)
-        raise ColorInputFailed(
-            f"Paused — color {color} could not be set: the color preview still shows "
-            f"{actual} after {rgb_set_max_attempts} tries. Check that the color panel "
-            "is open and the R, G, B and preview points (F5) are right, then press "
-            "F6 to resume.")
 
     def paint_one_stroke(color, stroke, on_new, repair):
         # Repairs move slower than the learned speed, so they land first try.
@@ -1592,7 +1627,8 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                             base = state["next_index"]
                             counted, shown_counts = 0, []
                             for (column, row), _point, is_new in run[1:]:
-                                counted += bool(is_new and not (
+                                # A repair re-paints cells the count already holds.
+                                counted += bool(is_new and not repair and not (
                                     prepaint_complete and row * width + column in prepaint_good))
                                 shown_counts.append(base + counted)
 
@@ -1875,11 +1911,11 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             repair_indices = [item["index"] for item in repairable]
             attempted_samples.update(
                 {item["index"]: tuple(item["sample"]) for item in repairable})
-            painted_targets = set(indices) - set(repair_indices)
-            paint_strokes(color, plan_raster_strokes(
-                indices, width, already_painted=painted_targets,
-                skip_threshold=RASTER_PREPAINT_SKIP_THRESHOLD),
-                lambda: None, repair=True)
+            # Only the flagged cells: a drag through correct neighbours would
+            # repaint them, and with a press that lands on a cell edge it
+            # would damage them.
+            paint_strokes(color, plan_raster_strokes(repair_indices, width),
+                          lambda: None, repair=True)
 
         rounds_completed = round_index
         account_repair()
@@ -2058,15 +2094,13 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             usual_points = {index: cell_points[index] for index in aim}
             for color, group in by_color.items():
                 check_stop()
-                own = {index for index in range(total) if intended[index] == color}
                 # Aim at the part of the cell that is still unpainted.
                 for index in group:
                     if index in aim:
                         cell_points[index] = aim[index]
                 try:
-                    paint_strokes(color, plan_raster_strokes(
-                        own, width, already_painted=own - set(group)),
-                        lambda: None, repair=True)
+                    paint_strokes(color, plan_raster_strokes(group, width),
+                                  lambda: None, repair=True)
                 finally:
                     for index, point in usual_points.items():
                         cell_points[index] = point
@@ -2386,21 +2420,8 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                         paint_one_stroke(color, [(0, 0, True)], lambda: None, False)
                     for key in paint_stats:
                         paint_stats[key].clear()
-                    paint_strokes(color, strokes_to_paint, mark_painted)
-                    bridged = sorted(paint_stats["passed"] - set(indices) - {0})
-                    bridged_all.update(bridged)
-                    extra_reads = ([0] if merged_probe else []) + bridged
 
-                    def on_first_scan(pixels, color=color, bridged=bridged,
-                                      merged_probe=merged_probe):
-                        # Bridged cells now show this colour: that is their
-                        # "before" look for the colour that paints them later.
-                        for index in bridged:
-                            baseline[index] = pixels[index]
-                        if merged_probe:
-                            probe_from_scan(color, pixels[0])
-
-                    def after_first_audit(flagged, color=color, bridged=bridged):
+                    def learn_pace(flagged, bridged_count, color=color):
                         jumped = paint_stats["jumped"]
                         # A stroke whose first two cells both missed lost its
                         # press (the game ignored it), not its speed: leave it
@@ -2435,10 +2456,65 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                             "rgb_frame=%.1f rgb_type=%.1f%s",
                             color, len(dragged), drag_missed, len(dropped), len(starts),
                             jump_missed, len(singles), single_missed, len(lost),
-                            len(lost_cells), len(bridged), pace.interval, pace.hold,
+                            len(lost_cells), bridged_count, pace.interval, pace.hold,
                             pace.press, pace.rgb_frame, pace.rgb_type,
                             f" ({change})" if change else "")
                         state["learned_pace"] = pace.snapshot()
+
+                    def check_chunk(chunk):
+                        """Read a painted chunk once and learn the pace from it."""
+                        cells = [row * width + column for stroke in chunk
+                                 for column, row, new in stroke if new]
+                        _teleport_and_settle(
+                            backend, _audit_park(canvas_box(), backend, swatch, fields),
+                            audit_settle_ms)
+                        pixels = read_cells(cells)
+                        flagged = {item["index"] for item in audit(
+                            [(index, pixel, intended[index])
+                             for index, pixel in zip(cells, pixels)],
+                            measured_signatures, color_tolerance, baseline)
+                            if accepted_variants.get(item["index"]) != tuple(item["sample"])}
+                        for index, pixel in zip(cells, pixels):
+                            if index not in flagged:
+                                verified_look[index] = tuple(pixel)
+                        return flagged
+
+                    pending_strokes = list(strokes_to_paint)
+                    chunk_size = PACE_TRADE_DRAG_CELLS
+                    passed_cells = set()
+                    while pending_strokes:
+                        if baseline is None:
+                            chunk, pending_strokes = pending_strokes, []
+                        else:
+                            chunk, pending_strokes = _split_strokes(
+                                pending_strokes, chunk_size)
+                        paint_strokes(color, chunk, mark_painted)
+                        if not pending_strokes:
+                            break
+                        before = pace.snapshot()
+                        learn_pace(check_chunk(chunk), 0)
+                        passed_cells |= paint_stats["passed"]
+                        for key in paint_stats:
+                            paint_stats[key].clear()
+                        chunk_size = (PACE_TRADE_DRAG_CELLS if pace.snapshot() != before
+                                      else min(chunk_size * 2,
+                                               PACE_CHUNK_MAX_SAMPLES * PACE_TRADE_DRAG_CELLS))
+                    bridged = sorted((passed_cells | paint_stats["passed"])
+                                     - set(indices) - {0})
+                    bridged_all.update(bridged)
+                    extra_reads = ([0] if merged_probe else []) + bridged
+
+                    def on_first_scan(pixels, color=color, bridged=bridged,
+                                      merged_probe=merged_probe):
+                        # Bridged cells now show this colour: that is their
+                        # "before" look for the colour that paints them later.
+                        for index in bridged:
+                            baseline[index] = pixels[index]
+                        if merged_probe:
+                            probe_from_scan(color, pixels[0])
+
+                    def after_first_audit(flagged, bridged=bridged):
+                        learn_pace(flagged, len(bridged))
 
                     unresolved = verify_color(color, indices, extra_reads,
                                               on_first_scan, after_first_audit)
