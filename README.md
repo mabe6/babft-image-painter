@@ -2,8 +2,7 @@
 
 Paints a picture onto a canvas in Roblox **Build A Boat For Treasure**, block by block.
 It uses only ordinary, visible mouse and keyboard input — the same clicks and key
-presses a player makes. It does not read or change the game's memory and uses no
-exploits.
+presses a player makes.
 
 ## Features
 
