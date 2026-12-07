@@ -1979,9 +1979,12 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
     def take_baseline():
         """Retry pairs of full-canvas snapshots until a stable read is obtained.
 
-        The audit later treats a cell that still looks exactly like its snapshot
-        (while it should have changed) as unpainted. This does not depend on
-        guessing the colour of an unpainted block or on scene lighting.
+        The audit later treats a cell that still looks like its snapshot (within
+        the colour tolerance) while it should have changed as unpainted. This
+        does not depend on guessing the colour of an unpainted block or on scene
+        lighting. Two snapshots agree when no cell differs by more than that same
+        tolerance: a level or two of shimmer in a few cells changes no decision,
+        while a moving scene or window changes cells by far more.
         """
         if getattr(backend, "read_cells", None) is None:
             return None
@@ -2016,16 +2019,22 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 snapshots.append(pixels)
                 if read_number == 0:
                     sleep(max(1, audit_settle_ms) / 1000)
-            if len(snapshots) == 2 and snapshots[0] == snapshots[1]:
-                logger.info("Baseline scan stable on attempt %s/%s: %s cells",
-                            attempt + 1, BASELINE_SCAN_ATTEMPTS, total)
-                return dict(enumerate(snapshots[1]))
             if len(snapshots) == 2:
-                changed = sum(first != second
-                              for first, second in zip(snapshots[0], snapshots[1]))
-                last_problem = f"unstable scan ({changed}/{total} cells changed)"
-                logger.warning("Baseline scan attempt %s/%s: %s",
-                               attempt + 1, BASELINE_SCAN_ATTEMPTS, last_problem)
+                first, second = snapshots
+                changed = [index for index, (before, after) in enumerate(zip(first, second))
+                           if not _within(before, after, color_tolerance)]
+                if not changed:
+                    shimmer = sum(before != after for before, after in zip(first, second))
+                    logger.info("Baseline scan stable on attempt %s/%s: %s cells "
+                                "(%s differ by less than the tolerance)",
+                                attempt + 1, BASELINE_SCAN_ATTEMPTS, total, shimmer)
+                    return dict(enumerate(second))
+                last_problem = f"unstable scan ({len(changed)}/{total} cells changed)"
+                logger.warning("Baseline scan attempt %s/%s: %s: %s",
+                               attempt + 1, BASELINE_SCAN_ATTEMPTS, last_problem,
+                               "; ".join(f"#{index} at {cell_point(index)} "
+                                         f"{first[index]}->{second[index]}"
+                                         for index in changed[:10]))
             if attempt + 1 < BASELINE_SCAN_ATTEMPTS:
                 check_stop()
                 sleep(max(1, audit_settle_ms) / 1000)

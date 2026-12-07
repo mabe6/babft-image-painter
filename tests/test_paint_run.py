@@ -702,7 +702,7 @@ class PaintRunTests(unittest.TestCase):
             def read_cells(self, points, radius=1):
                 self.read_count += 1
                 self.events.append(("read_cells", tuple(points)))
-                value = (0, 0, 0) if self.read_count % 2 else (1, 1, 1)
+                value = (0, 0, 0) if self.read_count % 2 else (120, 120, 120)
                 return [value for _ in points]
 
         backend = UnstableBackend()
@@ -710,6 +710,33 @@ class PaintRunTests(unittest.TestCase):
 
         self.assertFalse(any(event[0] == "paint" for event in backend.events))
         self.assertTrue(any(event["type"] == "stopped" for event in events))
+
+    def test_a_baseline_that_only_flickers_within_the_colour_tolerance_still_starts(self):
+        # The scene shimmers by a level or two between reads, so a few cells
+        # never read identically twice. That must not block painting: every
+        # later comparison with the baseline already allows the colour tolerance.
+        color = (40, 120, 200)
+        state = make_state(4, 1)
+        state["restart_from_beginning"] = True
+
+        class ShimmerBackend(FakeBackend):
+            read_count = 0
+
+            def read_cells(self, points, radius=1):
+                if self.painted:
+                    return super().read_cells(points, radius)
+                self.read_count += 1
+                self.events.append(("read_cells", tuple(points)))
+                shimmer = 2 if self.read_count % 2 else 0
+                return [(shimmer, 0, 0) if index == 1 else (0, 0, 0)
+                        for index in range(len(points))]
+
+        backend = ShimmerBackend()
+        events = run(Image.new("RGB", (4, 1), color), state, backend)
+
+        self.assertEqual(state["status"], "finished")
+        self.assertEqual(len(backend.painted), 4)
+        self.assertFalse(any(event["type"] == "stopped" for event in events))
 
     def test_first_route_uses_available_top_left_cell(self):
         color = (210, 20, 20)
