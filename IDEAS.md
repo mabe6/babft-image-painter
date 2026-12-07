@@ -30,6 +30,22 @@ At the end of a run the repair pass re-paints cells that already have the right 
 probably the same false-positive issue as item 2, but this is not confirmed. Not worth the risk
 while everything else works.
 
-## 4. Next project
+## 4. Stress test: many start/pause/stop cycles with settings changed in between
+
+Not tested so far. Run many Start, Pause (F6) and Stop cycles in one session, without restarting
+the program, and change everything the GUI allows between them: image, canvas corners,
+calibration, RGB/colour options, transparency threshold, pace settings, hotkeys. Questions to answer:
+
+- Does a changed value take effect on the next start, or does the program keep using a stale one?
+- Does resuming after a pause or stop with changed settings paint correctly, or corrupt the picture?
+- Does anything leak or accumulate over many cycles (threads, key states stuck down, overlay,
+  learned pace, saved state file)?
+- Does the program recover cleanly after a refused start (baseline scan failure) and after a stop in the
+  middle of a chunk?
+
+Record what breaks and what does not. The result decides whether any setting needs to be locked
+while painting or while paused.
+
+## 5. Next project
 
 Switch to the NBS song maker (note block music building). This repository stays as it is.
