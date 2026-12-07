@@ -49,3 +49,9 @@ while painting or while paused.
 ## 5. Next project
 
 Switch to the NBS song maker (note block music building). This repository stays as it is.
+
+Things to check and change there (to think over, nothing decided):
+
+- Repeated passages (the same notes or patterns) should play in a loop instead of being built
+  again and again. This would reduce the number of notes to place and the time it takes to build a song.
+- Review the rest of the current NBS macro for other things worth checking or changing.
