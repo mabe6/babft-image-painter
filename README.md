@@ -9,7 +9,8 @@ presses a player makes.
 - **Paints any image** (PNG, JPG, BMP, GIF, WebP, TIFF) onto the BABFT canvas, one image pixel per block, up to 400 × 400.
 - **Self-tuning speed.** It learns how fast your game takes input (any FPS), saves it, keeps trying a little faster and slows down at once when cells are missed. It prefers the shortest total time, even with a few extra repairs.
 - **Checks its own work.** After each color it reads the canvas, repairs missed cells (up to 3 rounds) and does a final full check. Cells it could not fix are listed in `paint_check.json` in the data folder.
-- **Resumes after a pause or a crash.** Progress is saved after every color; F6 pauses and resumes, and a closed painter continues where it stopped.
+- **Resumes after a pause or a crash.** Progress is saved after every color; F6 pauses and resumes (the colors already measured are kept, so a resume does not measure them again), and a closed painter continues where it stopped.
+- **Starting again is cheap.** After F7 or a finished picture, a new start leaves cells that already look right alone: a finished picture is only checked, not painted again.
 - **Fewer colors, faster painting.** Optional merging of similar colors with a strength setting, using real colors from your image.
 - **Fewer retypes.** Colors are ordered so that neighbouring colors share R, G or B values.
 - **Transparent areas** get a color you choose, with soft edges blended into it.
@@ -148,8 +149,8 @@ Changing the grid, the merge settings or the transparency settings starts the pa
 
 - **F6** pauses after the current stroke; F6 again resumes where it stopped. While
   paused, the overlay counts only the cells already checked right.
-- **F7** stops. The next start begins from the first cell, but cells that already look
-  right are skipped.
+- **F7** stops. The next start begins from the first cell and measures how every color
+  looks again, but cells that already look right are skipped.
 - **To stop at once, push the mouse into any corner of the screen.** Switching to
   another window also pauses.
 - You can close the painter while it is paused; the next start continues.
@@ -189,28 +190,38 @@ so nothing may cover the canvas).
 
 1. Colors are put in an order where the next color shares as many R, G, B values as
    possible with the previous one, so fewer fields have to be retyped.
-2. The canvas is read twice; cells that already show their color are skipped.
+2. The canvas is read twice, 60 ms apart (up to 5 attempts). The reads must agree
+   within the color tolerance (12 levels); a canvas that changes more — a shadow, the
+   camera, a player walking by — blocks the start with a message. Cells that already
+   show their color are skipped.
 3. For each color the painter types R, G and B (End, Backspace ×4, Delete ×3, the
    digits, Enter) and reads the color preview. A wrong channel is typed again, with no
    limit, waiting a little longer after each try. After the fifth try a warning
    says the preview is still wrong: check the panel and the points (F5), or press F6
    to pause.
 4. The game shows colors a little differently than they are typed (lighting, color
-   correction). The painter paints each color once on the top-left cell, reads how it
-   looks, and uses that look for all checks. A look far from the typed color (a stuck
-   channel, for example 255 in blue) is never kept: the color is entered and measured
-   again. When a typed value is within 2 of the previous one, the preview is read a
+   correction; dark colors often show 20–25 levels lower). The painter paints each
+   color once on the top-left cell, reads how it looks, and uses that look for all
+   checks. A look far from the typed color (a stuck channel, for example 255 in blue)
+   is never kept: the color is entered and measured again. A look that shows up a
+   little late is still recorded. The looks are saved when you pause and when a run
+   ends: a resume measures only the colors that are missing, a restart (F7) measures
+   all again. When a typed value is within 2 of the previous one, the preview is read a
    second time after a short wait, because a preview the game has not redrawn yet
    would look right. Cells that already look right are kept only when they match
-   closely (about 6% of the brightness, at least 3), so dark tints are repainted.
+   closely (about 6% of the brightness, at least 3, at most the color tolerance), so
+   dark tints are repainted. How far the game may darken a color is learned from every
+   look measured so far, so a restart on a finished picture does not paint it again.
 5. Strokes: rows go left → right, then right → left, holding the button across cells
    of the same color. A stroke may run over one or two cells of a color that is painted
    later, which saves a release and a jump.
 6. After each color, every cell of that color is read; missed cells are painted again
    (up to 3 rounds).
 7. At the end the whole canvas is read once more and cells that changed since their
-   color was checked get one more repair round. Cells that still look wrong are listed
-   in `paint_check.json` in the data folder and shown as a warning.
+   color was checked get one more repair round. A cell counts as unpainted only when
+   it still reads like the bare canvas and does not match the look it was painted to,
+   so correctly painted dark cells are left alone. Cells that still look wrong are
+   listed in `paint_check.json` in the data folder and shown as a warning.
 
 The checks compare pixels on your screen; they cannot see what the game server saved.
 Shadows, a moving camera, or something covering the canvas can cause false alarms.
@@ -281,6 +292,8 @@ to the new folder.
 |---|---|
 | *Switch to Roblox and press F6 there to start* | F6 starts only while Roblox has focus. |
 | *Calibrate first (1) — missing: …* | Set the listed points with F5. |
+| *Cannot safely start painting without scanning the existing canvas* | The canvas changed between the two scans before painting: a shadow, the camera, a player or a window over it. Keep the camera still, clear the canvas and press F6 again. With *Save log file* on, `painter.log` names the cells that differ. |
+| *The final check still finds N wrong cells* | They are listed in `paint_check.json`. Look for something covering or shading those cells, then start again with F6: cells that look right are skipped. |
 | *The Roblox window changed size since calibration* | Restore the window size, or **Recalibrate all points**. |
 | *Canvas calibration falls outside the Roblox window* | The window got smaller or the points are old: calibrate again. |
 | *Color …: the preview still shows the wrong color; retrying* | The color panel was closed, or the R, G, B or preview point is off. The painter keeps trying; fix it, or press F6 to pause. |
@@ -305,3 +318,7 @@ py -m unittest discover -s babft_image_painter\tests -t .
 
 On Windows a few tests briefly click a test window and press F5 and F7; don't run
 them while Roblox has focus.
+
+[TESTING.md](TESTING.md) says what the tests cover, how to run them on Linux, and has a
+checklist to run in the game after a change to the painting logic, with the `painter.log`
+lines to look at.
