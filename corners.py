@@ -6,8 +6,9 @@ strongest colour step along a line across the edge, read at several places; a
 straight line is fitted to those steps (readings that disagree are dropped) and
 neighbouring lines meet in the corrected corners. The corners keep the
 meaning they have everywhere else: continuous screen positions on the pixel
-grid, so the first canvas pixel starts at the left/top corner and the right and
-bottom corners lie just after the last canvas pixel.
+grid: the left/top corner lies on the first pixel the canvas touches (a half
+covered pixel counts) and the right and bottom corners lie just after the last
+canvas pixel.
 """
 from __future__ import annotations
 
@@ -37,6 +38,9 @@ OUTER_PX = 12
 INLIER_PX = 1.5
 # Share of the readings that must agree for an edge to count as found.
 MIN_AGREEING = 0.6
+# Edge positions are measured to about a tenth of a pixel: a pixel covered less
+# than that by the canvas is not counted as touched.
+EDGE_NOISE_PX = 0.1
 # The corrected canvas may not differ in area by more than this share.
 MAX_AREA_CHANGE = 0.25
 
@@ -244,7 +248,13 @@ def refine_corners(quad, grab, search: int = SEARCH_PX) -> CornerFix:
 
     # Corner k joins the edge that ends in it and the edge that starts from it.
     found = [_meet(lines[(k - 1) % 4], lines[k]) for k in range(4)]
-    corrected = tuple((round(x), round(y)) for x, y in found)
+    # A frame line is drawn on the pixel that starts at its corner, so the left
+    # and top corners must sit on the first pixel the canvas touches: a pixel
+    # the game only half covers would stay outside the frame as a dark line.
+    # The right and bottom lines already cover the pixel their corner starts.
+    corrected = tuple((math.floor(x + EDGE_NOISE_PX) if k in (0, 3) else round(x),
+                       math.floor(y + EDGE_NOISE_PX) if k in (0, 1) else round(y))
+                      for k, (x, y) in enumerate(found))
     try:
         corrected = normalize_quad(corrected)
     except ValueError:

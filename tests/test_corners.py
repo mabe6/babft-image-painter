@@ -73,6 +73,25 @@ class RefineCornersTests(unittest.TestCase):
         self.assertEqual(image.getpixel((right - 1, bottom - 1)), CANVAS)
         self.assertNotEqual(image.getpixel((right, bottom)), CANVAS)
 
+    def test_a_half_covered_edge_pixel_stays_inside_the_frame(self):
+        # The game draws the canvas anti-aliased: the left edge lies inside
+        # pixel 199 and the top one inside pixel 149. The frame line sits on
+        # the pixel at its corner, so the left and top corners must be on
+        # those pixels or the half-covered ones stay outside it.
+        image = scene(self.box)
+        left, top, right, bottom = self.box
+        pixels = image.load()
+        mix = lambda part: tuple(round(b + part * (c - b)) for b, c in zip((30, 90, 140), CANVAS))
+        for y in range(top, bottom):
+            pixels[left - 1, y] = mix(0.44)
+        for x in range(left, right):
+            pixels[x, top - 1] = mix(0.73)
+        pixels[left - 1, top - 1] = mix(0.44 * 0.73)
+        for start in ([(0, 0)] * 4, [(6, 5), (-4, 6), (-5, -6), (7, -3)]):
+            fix = refine_corners(shifted(corners_of(self.box), start), grabber(image))
+            self.assertEqual(fix.corners, ((left - 1, top - 1), (right, top - 1),
+                                           (right, bottom), (left - 1, bottom)))
+
     def test_noisy_background_and_a_painted_canvas(self):
         truth = corners_of(self.box)
         image = scene(self.box, noise=18, blocks=700, seed=3)
