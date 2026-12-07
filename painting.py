@@ -2045,6 +2045,13 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         (which then sees that neighbour) calls the cell done. The corners cover
         the whole cell. Cells next to a cell that was meant to stay unpainted
         are skipped: their corners can legitimately show the pre-paint colour.
+
+        Two things look like bare canvas and are not. A dark colour can show
+        almost exactly what the dark bare canvas shows, so a pixel that matches
+        the look the cell was painted to counts as paint. And the canvas is
+        anti-aliased: a corner on the cell edge can mix this cell and its
+        neighbour into the pre-paint colour by chance, so a corner counts only
+        when the pixel one step closer to the centre is bare as well.
         """
         if baseline is None or cell_px < 3:
             return {}
@@ -2062,7 +2069,14 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         def nearest_cell(index, point):
             return min(around(index), key=lambda near: math.dist(cell_point(near), point))
 
-        found = {}
+        def looks_bare(index, pixel):
+            color = tuple(intended[index])
+            painted_looks = (verified_look.get(index), measured_signatures.get(color, color))
+            return (_within(pixel, baseline[index], color_tolerance)
+                    and not any(look is not None and _within(pixel, look, color_tolerance)
+                                for look in painted_looks))
+
+        candidates = []
         for dx, dy in ((-corner, -corner), (corner, -corner),
                        (-corner, corner), (corner, corner)):
             for start in range(0, len(indices), AUDIT_PROGRESS_EVERY):
@@ -2072,12 +2086,24 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                           for index in chunk]
                 pixels = list(backend.read_cells(points, 0))
                 for index, point, pixel in zip(chunk, points, pixels):
-                    if (index in prepaint_good
-                            or not _within(pixel, baseline[index], color_tolerance)):
+                    if index in prepaint_good or not looks_bare(index, pixel):
                         continue
                     if (clean(index) and nearest_cell(index, point) == index
                             and _strictly_inside_polygon(point, list(rectangle))):
-                        found.setdefault(index, []).append(point)
+                        candidates.append((index, point, dx, dy))
+        # Only the corners that passed are read again, one pixel closer to the
+        # centre (a cell too small for that is read at the same spot).
+        step = 1 if corner > 1 else 0
+        found = {}
+        for start in range(0, len(candidates), AUDIT_PROGRESS_EVERY):
+            check_stop()
+            chunk = candidates[start:start + AUDIT_PROGRESS_EVERY]
+            inner = [(point[0] - step if dx > 0 else point[0] + step,
+                      point[1] - step if dy > 0 else point[1] + step)
+                     for _, point, dx, dy in chunk]
+            for (index, point, _, _), pixel in zip(chunk, backend.read_cells(inner, 0)):
+                if looks_bare(index, pixel):
+                    found.setdefault(index, []).append(point)
         # One bare corner can be the cell next door; two agreeing mean this cell.
         return {index: (round(sum(x for x, _ in points) / len(points)),
                         round(sum(y for _, y in points) / len(points)))

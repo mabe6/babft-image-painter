@@ -2269,3 +2269,64 @@ class EarlyAuditTests(unittest.TestCase):
     def test_without_measured_looks_the_full_wait_is_kept(self):
         backend = self.paint(render_ms=40, probe=False)
         self.assertNotIn(AUDIT_EARLY_SETTLE_MS, backend.settles)
+
+
+class DarkCanvasBackend(FakeBackend):
+    """A dark canvas on which the game shows a typed RGB 16 darker.
+
+    Typed (26, 26, 30) looks like (10, 10, 12); the bare canvas reads (6, 6, 10)
+    (or ``bare[column]``). Corner reads also blend the last pixel of a cell
+    with the cell on its right, as the anti-aliased canvas does.
+    """
+
+    bare = {}
+    default_bare = (6, 6, 10)
+
+    def show(self, painted):
+        return tuple(max(0, value - 16) for value in painted)
+
+    def unpainted(self, x):
+        return self.bare.get(x // 10, self.default_bare)
+
+    def read_pixel(self, x, y):
+        painted = self.painted.get((x, y))
+        return self.unpainted(x) if painted is None else self.show(painted)
+
+    def read_area(self, x, y):
+        near = [point for point in self.painted
+                if abs(point[0] - x) <= self.area_reach
+                and abs(point[1] - y) <= self.area_reach]
+        if not near:
+            return self.unpainted(x)
+        shown = self.show(self.painted[min(near, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2)])
+        neighbour = self.painted.get((x // 10 * 10 + 15, 5))  # one-row canvas
+        if x % 10 == 9 and neighbour is not None:
+            return tuple((a + b) // 2 for a, b in zip(shown, self.show(neighbour)))
+        return shown
+
+
+class FinalCheckFalseAlarmTests(unittest.TestCase):
+    """Correctly painted dark cells must not be reported as partly unpainted."""
+
+    def check(self, colors, backend):
+        state = make_state(len(colors), 1)
+        state["paint_settings"]["color_probe"] = True
+        events = run(stripe_image(colors), state, backend)
+        return [e for e in events if e["type"] == "audit_done"][-1], backend
+
+    def test_a_dark_colour_that_looks_like_the_bare_canvas_is_not_partial(self):
+        # Bare canvas (6, 6, 10), painted look (10, 10, 12): a corner showing
+        # the look is within tolerance of the pre-paint colour but is paint.
+        done, _ = self.check([(26, 26, 30)] * 6, DarkCanvasBackend())
+        self.assertEqual((done["flagged"], done["rounds"], done["remaining"]), (0, 0, 0))
+
+    def test_a_corner_blended_with_the_brighter_neighbour_is_not_partial(self):
+        # The right corners of the dark cell 2 read half dark paint, half
+        # neighbour: (58, 58, 60), by chance the pre-paint colour (58, 57, 65)
+        # of that cell. Cells 0 and 1 stay clear of the colour probe cell.
+        backend = DarkCanvasBackend()
+        backend.bare = {2: (58, 57, 65)}
+        backend.default_bare = (200, 200, 200)
+        light, dark = (122, 122, 122), (26, 26, 30)
+        done, _ = self.check([light, light, dark, light], backend)
+        self.assertEqual((done["flagged"], done["rounds"], done["remaining"]), (0, 0, 0))
