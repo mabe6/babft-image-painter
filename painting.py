@@ -103,6 +103,10 @@ PACE_RUIN_MISSES = 8
 PACE_RUIN_RATE = 0.1
 # RGB TextBox frame wait (ms), learned from swatch readbacks.
 RGB_FRAME_MIN_MS = 4.0
+# The wait that activates a field never goes below this: in the logs 3-4 and 7
+# Dec the first entry failed 36% of the time at 15 ms, 51% at 14 ms and always
+# at 6 ms, while 1 ms less saves almost nothing per colour.
+RGB_ACTIVATION_MIN_MS = 14.0
 RGB_FRAME_MAX_MS = 34.0
 RGB_FRAME_WINDOW = 10
 RGB_FRAME_FAILURES = 3
@@ -197,8 +201,9 @@ class Knob:
     """
 
     def __init__(self, name, unit, value, low, high, coarse, fine, up, learning,
-                 floor=None):
+                 floor=None, max_boost=KNOB_MAX_BOOST):
         self.name, self.unit = name, unit
+        self.max_boost = max_boost
         self.value = min(high, max(low, float(value)))
         self.low, self.high = low, high
         self.coarse, self.fine, self.up = coarse, fine, up
@@ -276,7 +281,7 @@ class Knob:
             return None
         self.streak = 0
         step = self.fine * 2 ** self.boost
-        self.boost = min(KNOB_MAX_BOOST, self.boost + 1)
+        self.boost = min(self.max_boost, self.boost + 1)
         change = self._set(max(floor, self.value - step))
         if change:
             self.backed_off = False
@@ -403,8 +408,8 @@ class PaintPace:
                                PRESS_MIN_HOLD_MS, PRESS_MAX_HOLD_MS, 6.0, 2.0, 6.0,
                                learning_for("press"), floors.get("press"))
         self.rgb = Knob("rgb frame", "ms", learned.get("rgb_frame", RGB_FRAME_MS),
-                        RGB_FRAME_MIN_MS, RGB_FRAME_MAX_MS, 2.0, 1.0, 3.0,
-                        learning_for("rgb_frame"), floors.get("rgb_frame"))
+                        RGB_ACTIVATION_MIN_MS, RGB_FRAME_MAX_MS, 2.0, 1.0, 3.0,
+                        learning_for("rgb_frame"), floors.get("rgb_frame"), max_boost=0)
         # Waits after erasing and after typing the digits. Failures there
         # are rare (cut or zeroed values) while the field's activation fails
         # often, so they get their own wait. A first run with it starts from
@@ -413,7 +418,7 @@ class PaintPace:
                                   learned.get("rgb_type", self.rgb.value),
                                   RGB_FRAME_MIN_MS, RGB_FRAME_MAX_MS, 2.0, 1.0, 3.0,
                                   learning_for("rgb_type") or "rgb_type" not in learned,
-                                  floors.get("rgb_type"))
+                                  floors.get("rgb_type"), max_boost=0)
         self.rgb_results = []
         self.rgb_type_results = []
         # Eight samples an image at most, so a small image still gets to
@@ -1527,8 +1532,10 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             attempt_started = time.perf_counter()
             backend.rgb_input_delay_ms = rgb_input_delay_ms
             if hasattr(backend, "rgb_frame_ms"):
-                backend.rgb_frame_ms = pace.rgb_frame
-                backend.rgb_type_ms = pace.rgb_type
+                # A retry waits at least the safe default: the learned wait just failed.
+                safe = RGB_FRAME_MS if attempt > 1 else 0
+                backend.rgb_frame_ms = max(pace.rgb_frame, safe)
+                backend.rgb_type_ms = max(pace.rgb_type, safe)
             backend.enter_rgb(fields, color, rgb_input_delay_ms, rgb_exit, channels)
             if swatch is None:
                 active_color = color
