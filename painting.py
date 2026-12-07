@@ -103,10 +103,6 @@ PACE_RUIN_MISSES = 8
 PACE_RUIN_RATE = 0.1
 # RGB TextBox frame wait (ms), learned from swatch readbacks.
 RGB_FRAME_MIN_MS = 4.0
-# The wait that activates a field never goes below this: in the logs 3-4 and 7
-# Dec the first entry failed 36% of the time at 15 ms, 51% at 14 ms and always
-# at 6 ms, while 1 ms less saves almost nothing per colour.
-RGB_ACTIVATION_MIN_MS = 14.0
 RGB_FRAME_MAX_MS = 34.0
 RGB_FRAME_WINDOW = 10
 RGB_FRAME_FAILURES = 3
@@ -408,7 +404,7 @@ class PaintPace:
                                PRESS_MIN_HOLD_MS, PRESS_MAX_HOLD_MS, 6.0, 2.0, 6.0,
                                learning_for("press"), floors.get("press"))
         self.rgb = Knob("rgb frame", "ms", learned.get("rgb_frame", RGB_FRAME_MS),
-                        RGB_ACTIVATION_MIN_MS, RGB_FRAME_MAX_MS, 2.0, 1.0, 3.0,
+                        RGB_FRAME_MIN_MS, RGB_FRAME_MAX_MS, 2.0, 1.0, 3.0,
                         learning_for("rgb_frame"), floors.get("rgb_frame"), max_boost=0)
         # Waits after erasing and after typing the digits. Failures there
         # are rare (cut or zeroed values) while the field's activation fails
@@ -1532,10 +1528,10 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             attempt_started = time.perf_counter()
             backend.rgb_input_delay_ms = rgb_input_delay_ms
             if hasattr(backend, "rgb_frame_ms"):
-                # A retry waits at least the safe default: the learned wait just failed.
-                safe = RGB_FRAME_MS if attempt > 1 else 0
-                backend.rgb_frame_ms = max(pace.rgb_frame, safe)
-                backend.rgb_type_ms = max(pace.rgb_type, safe)
+                # Every retry waits longer than the one that just failed.
+                longer = (attempt - 1) * pace.rgb.up
+                backend.rgb_frame_ms = min(RGB_FRAME_MAX_MS, pace.rgb_frame + longer)
+                backend.rgb_type_ms = min(RGB_FRAME_MAX_MS, pace.rgb_type + longer)
             backend.enter_rgb(fields, color, rgb_input_delay_ms, rgb_exit, channels)
             if swatch is None:
                 active_color = color

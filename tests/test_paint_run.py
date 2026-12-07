@@ -12,7 +12,7 @@ from babft_image_painter.checkpoint import default_state
 from babft_image_painter.geometry import map_pixel_center
 from babft_image_painter.painting import (
     AUDIT_EARLY_SETTLE_MS, AUDIT_EARLY_STALE_MIN, AUDIT_SETTLE_MS,
-    PACE_START_INTERVAL_MS, RGB_ACTIVATION_MIN_MS, RGB_FRAME_MS, SWATCH_TOLERANCE, DesktopBackend,
+    PACE_START_INTERVAL_MS, SWATCH_TOLERANCE, DesktopBackend,
     PaintInterrupted, PaintPace,
     _audit_read_radius, _dominant_exact_rgb, dropped_streaks, estimate_seconds_left,
     run_paint, validate_calibration, work_units,
@@ -1341,7 +1341,7 @@ class PaintRunTests(unittest.TestCase):
             if point != target:
                 self.assertEqual(backend.events.count(("paint", point)), 1, point)
 
-    def test_color_entry_speeds_up_in_small_steps_and_stops_at_a_safe_wait(self):
+    def test_color_entry_speeds_up_in_small_steps(self):
         # Eight ms in one step (14.6 to 6.5) made the game ignore every entry
         # and one colour took 21 tries.
         pace = PaintPace(2, learned={"interval": 1.48, "hold": 0.0, "press": 16.67,
@@ -1352,15 +1352,9 @@ class PaintRunTests(unittest.TestCase):
             pace.update_rgb(True, 5.35)
             self.assertLessEqual(before - pace.rgb_frame, 1.0 + 1e-9)
             before = pace.rgb_frame
-        self.assertGreaterEqual(pace.rgb_frame, RGB_ACTIVATION_MIN_MS)
+        self.assertLess(pace.rgb_frame, 17.55)
 
-    def test_a_saved_color_entry_wait_below_the_safe_one_is_raised(self):
-        pace = PaintPace(2, learned={"interval": 1.48, "hold": 0.0, "press": 16.67,
-                                     "rgb_frame": 6.5, "rgb_type": 4.0, "learning": []},
-                         cell_px=5.35)
-        self.assertEqual(pace.rgb_frame, RGB_ACTIVATION_MIN_MS)
-
-    def test_a_retried_color_entry_waits_the_safe_default(self):
+    def test_every_retry_of_a_color_entry_waits_longer(self):
         color = (60, 90, 120)
 
         class Recording(FakeBackend):
@@ -1376,15 +1370,17 @@ class PaintRunTests(unittest.TestCase):
                 super().enter_rgb(*args, **kwargs)
 
         backend = Recording()
-        backend.swatch_results[color] = [(0, 0, 0)]  # the first entry reads wrong
+        backend.swatch_results[color] = [(0, 0, 0), (0, 0, 0)]  # two entries read wrong
         state = make_state(2, 1)
         state["learned_pace"] = {"interval": 3.0, "hold": 6.0, "press": 16.0,
-                                 "rgb_frame": RGB_ACTIVATION_MIN_MS, "rgb_type": 4.0,
-                                 "learning": []}
+                                 "rgb_frame": 6.5, "rgb_type": 4.0, "learning": []}
         run(Image.new("RGB", (2, 1), color), state, backend)
-        self.assertGreaterEqual(len(backend.entry_waits), 2)
-        self.assertLess(backend.entry_waits[0][0], RGB_FRAME_MS)
-        self.assertGreaterEqual(min(backend.entry_waits[1]), RGB_FRAME_MS)
+        waits = backend.entry_waits
+        self.assertGreaterEqual(len(waits), 3)
+        self.assertEqual(waits[0], (6.5, 4.0))
+        for earlier, later in zip(waits, waits[1:]):
+            self.assertGreater(later[0], earlier[0])
+            self.assertGreater(later[1], earlier[1])
 
     def test_a_one_colour_picture_learns_the_pace_while_it_is_painted(self):
         color = (60, 90, 120)
@@ -1503,7 +1499,7 @@ class PaintRunTests(unittest.TestCase):
         self.assertEqual(PaintPace(7).interval, 7)
     def test_a_saved_pace_starts_at_the_saved_value_and_probes_from_there(self):
         from babft_image_painter.painting import PaintPace
-        saved = {"interval": 0.9, "hold": 1.0, "press": 20.0, "rgb_frame": 14.0,
+        saved = {"interval": 0.9, "hold": 1.0, "press": 20.0, "rgb_frame": 5.0,
                  "rgb_type": 5.0, "learning": []}
         pace = PaintPace(2, learned=saved, cell_px=7.0)
         self.assertEqual(pace.snapshot(), saved)
@@ -1566,9 +1562,8 @@ class PaintRunTests(unittest.TestCase):
         self.assertEqual(state["status"], "finished")
         self.assertEqual(state["learned_pace"]["rgb_frame"], 18.0)
         self.assertGreater(state["learned_pace"]["rgb_type"], 6.0)
-        # The retry after the cut value waits at least the safe default.
-        self.assertEqual(backend.rgb_type_ms,
-                         max(state["learned_pace"]["rgb_type"], RGB_FRAME_MS))
+        # The retry after the cut value waited longer than the learned wait.
+        self.assertGreater(backend.rgb_type_ms, state["learned_pace"]["rgb_type"])
 
     def test_a_lag_at_a_proven_speed_does_not_lock_the_speed_out(self):
         from babft_image_painter.painting import PaintPace, KNOB_LAG_PROOF
@@ -1707,16 +1702,16 @@ class PaintRunTests(unittest.TestCase):
             single_sample(pace)
         self.assertGreater(pace.press, shortened)
     def test_rgb_frame_wait_follows_entry_results_and_drag_speed(self):
-        from babft_image_painter.painting import PaintPace, RGB_FRAME_MS
+        from babft_image_painter.painting import PaintPace, RGB_FRAME_MS, RGB_FRAME_MIN_MS
         fast = PaintPace(0.6)               # 240 FPS-like drag speed
         for _ in range(60):
             fast.update_rgb(True, 7)
-        self.assertAlmostEqual(fast.rgb_frame, RGB_ACTIVATION_MIN_MS)
+        self.assertAlmostEqual(fast.rgb_frame, RGB_FRAME_MIN_MS)
         fast.update_rgb(False, 7)
         fast.update_rgb(False, 7)           # occasional failures: noise
-        self.assertAlmostEqual(fast.rgb_frame, RGB_ACTIVATION_MIN_MS)
+        self.assertAlmostEqual(fast.rgb_frame, RGB_FRAME_MIN_MS)
         fast.update_rgb(False, 7)           # 3 in 10: too short, back off
-        self.assertGreater(fast.rgb_frame, RGB_ACTIVATION_MIN_MS + 1)
+        self.assertGreater(fast.rgb_frame, RGB_FRAME_MIN_MS + 1)
         slow = PaintPace(2.8)               # 60 FPS-like drag speed
         for _ in range(60):
             slow.update_rgb(True, 7)
