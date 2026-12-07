@@ -150,6 +150,10 @@ PROBE_MAX_MISSES = 3
 # Keeping a cell that already looks right: a visible difference is about 6% of
 # the brightness, so dark colours are matched tightly, bright ones up to the
 # canvas tolerance.
+# Samples in a row where at least this many cells were painted and none of them
+# shows any paint mean the game is not taking the clicks: the run pauses.
+NOTHING_PAINTED_MIN_CELLS = 20
+NOTHING_PAINTED_SAMPLES = 2
 SKIP_TOLERANCE_MIN = 3
 SKIP_TOLERANCE_RATIO = 0.06
 PROBE_LOOK_LIFT = 45
@@ -593,9 +597,6 @@ def _split_strokes(strokes, size):
 class PaintInterrupted(Exception):
     """Normal pause, focus loss or failsafe; the active cell stays pending."""
 
-
-class ColorInputFailed(PaintInterrupted):
-    """The RGB fields did not take a colour after every attempt: the run pauses."""
 
 
 class DesktopBackend:
@@ -1360,6 +1361,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         # Repairs move slower than the learned speed, so they land first try.
         return max(1.0, round(pace.interval * 1.5, 2))
     paint_stats = {"dragged": set(), "jumped": set(), "passed": set(), "runs": []}
+    nothing_painted = {"samples": 0}
     # Where this run's time went (seconds), logged and shown at the end.
     run_timing = {"paint": 0.0, "rgb": 0.0, "audit": 0.0, "final": 0.0}
 
@@ -2541,6 +2543,17 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                             pace.press, pace.rgb_frame, pace.rgb_type,
                             f" ({change})" if change else "")
                         state["learned_pace"] = pace.snapshot()
+                        attempted = paint_stats["dragged"] | paint_stats["jumped"]
+                        if (len(attempted) >= NOTHING_PAINTED_MIN_CELLS
+                                and attempted <= flagged):
+                            nothing_painted["samples"] += 1
+                        else:
+                            nothing_painted["samples"] = 0
+                        if nothing_painted["samples"] >= NOTHING_PAINTED_SAMPLES:
+                            raise PaintInterrupted(
+                                "Nothing was painted in the last "
+                                f"{NOTHING_PAINTED_SAMPLES} checks: the game does not "
+                                "take the clicks. Click the game window and start again.")
 
                     def check_chunk(chunk):
                         """Read a painted chunk once and learn the pace from it."""

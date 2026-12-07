@@ -20,3 +20,6 @@ dist/
 *.png
 !tests/fixtures/*.png
 old_musicnote.py
+
+# Internal project notes
+PROJEKT_PELNY_OPIS.md

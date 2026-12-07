@@ -1331,6 +1331,17 @@ class PaintRunTests(unittest.TestCase):
         self.assertEqual((done["flagged"], done["fixed"], done["remaining"]), (0, 0, 0))
         self.assertFalse([e for e in events if e["type"] == "audit_fix"])
 
+    def test_run_pauses_when_the_game_takes_no_clicks(self):
+        class DeafGame(FakeBackend):
+            def _paint(self, point):
+                pass
+
+        state = make_state(80, 20)  # the first two checks (400 and 800 cells) find nothing
+        events = run(Image.new("RGB", (80, 20), (60, 90, 120)), state, DeafGame())
+        stopped = [e for e in events if e["type"] == "stopped"]
+        self.assertEqual(state["status"], "paused")
+        self.assertIn("Nothing was painted", stopped[-1]["message"])
+
     def test_repair_paints_only_the_flagged_cell_not_its_correct_neighbours(self):
         color = (60, 90, 120)
         points = [map_pixel_center(((0, 0), (100, 0), (100, 10), (0, 10)), x, 0, 10, 1)
