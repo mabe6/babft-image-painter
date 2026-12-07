@@ -2145,6 +2145,37 @@ class ColorProbeTests(unittest.TestCase):
         self.assertTrue(set(points[1:]).isdisjoint(painted), painted)
         self.assertEqual(state["status"], "finished")
 
+    def test_a_look_that_arrives_late_after_the_contrast_is_recorded_as_the_colours_look(self):
+        # The first paint of the colour shows up only after the next paint, and
+        # the contrast paint after it never lands. The cell then shows the
+        # colour's own look, which cannot be the contrast's: it is recorded
+        # instead of leaving the colour without a look (all its cells would
+        # then be called wrong in the final check).
+        a, b, c = (10, 60, 110), (200, 30, 90), (40, 220, 140)
+        cell_0 = map_pixel_center(((0, 0), (30, 0), (30, 10), (0, 10)), 0, 0, 3, 1)
+
+        class LateThenLost(ToneMappedBackend):
+            hidden = None
+            served = False
+
+            def _paint(self, point):
+                if point == cell_0 and self.hidden is not None:
+                    self.painted[point], self.hidden = self.hidden, None
+                    return
+                if point == cell_0 and self.color == a and not self.served:
+                    self.hidden, self.served = self.color, True
+                    return
+                super()._paint(point)
+
+        backend = LateThenLost()
+        state = self.probe_state(3, 1)
+
+        run(stripe_image([a, b, c]), state, backend)
+
+        looks = {tuple(k): tuple(v) for k, v in state["color_probe"]}
+        self.assertEqual(looks.get(a), (30, 80, 130))
+        self.assertEqual(state["status"], "finished")
+
     def test_probe_proves_the_click_when_two_colors_look_the_same(self):
         light, lighter = (240, 240, 240), (250, 250, 250)
         backend = ToneMappedBackend()

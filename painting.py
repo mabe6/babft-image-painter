@@ -2255,7 +2255,7 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         check_stop()
         events.put({"type": "color_probe_progress", "done": probe["done"],
                     "total": probe["total"], "color": color})
-        before = probe["before"] if probe["before"] is not None else look()
+        before = start = probe["before"] if probe["before"] is not None else look()
         paint(color)
         after = look()
         if not probe_changed(after, before):
@@ -2286,6 +2286,15 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 if probe_changed(after, before):
                     break
             else:
+                if (_look_plausible(color, after) and not _look_plausible(contrast, after)
+                        and probe_changed(after, start)):
+                    # The cell shows a look that fits this colour and cannot
+                    # be the contrast's: the colour's first paint showed up
+                    # late and the contrast never landed. Its own look.
+                    logger.info("Color probe: %s showed its look late (%s; the "
+                                "contrast %s did not land)", color, after, contrast)
+                    probe_record(color, after)
+                    return
                 logger.warning("Color probe: %s left cell 0 unchanged at %s twice; "
                                "no look recorded (before %s, then %s)",
                                color, after, probe["before"], trail)
