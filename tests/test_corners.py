@@ -179,5 +179,32 @@ class RealCanvasTests(unittest.TestCase):
         self.assertTrue(all(count >= 15 for count in fix.agreeing))
 
 
+class RealPanelBesideCanvasTests(unittest.TestCase):
+    """The game's colour panel open next to the canvas, as a real screenshot.
+
+    The panel's dark border ends 9 px left of the canvas and its body 17 px
+    left of it; both are straight edges that cover about three quarters of
+    the canvas height, so they are read nearly as often as the canvas edge
+    itself (17 of 21 readings against 20). The fixture is kept within 40 px
+    of the canvas edges.
+    """
+    ORIGIN = (360, 266)
+    EXPECTED = ((404, 303), (1088, 303), (1088, 843), (404, 843))
+
+    def grab(self, left, top, right, bottom):
+        ring = Image.open(os.path.join(os.path.dirname(__file__), "fixtures",
+                                       "panel_beside_canvas_ring.png")).convert("RGB")
+        screen = Image.new("RGB", (right - left, bottom - top))
+        screen.paste(ring, (self.ORIGIN[0] - left, self.ORIGIN[1] - top))
+        return screen
+
+    def test_the_panel_is_not_taken_for_the_canvas_edge(self):
+        for start in (((405, 303), (1088, 303), (1088, 843), (404, 843)),
+                      ((400, 300), (1091, 300), (1091, 846), (400, 846)),
+                      ((409, 307), (1085, 307), (1085, 839), (409, 839))):
+            fix = refine_corners(start, self.grab)
+            self.assertEqual(fix.corners, self.EXPECTED, start)
+
+
 if __name__ == "__main__":
     unittest.main()
