@@ -2239,13 +2239,17 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             return
         park = _audit_park(canvas_box(), backend, swatch, fields)
 
+        trail = []
+
         def look():
             _teleport_and_settle(backend, park, audit_settle_ms)
-            return read_cells([0])[0]
+            trail.append(read_cells([0])[0])
+            return trail[-1]
 
         def paint(paint_color):
             # Jump + held nudge like the first pass; a miss is caught by the
             # before/after comparison and painted again.
+            trail.append(("paint", paint_color))
             paint_one_stroke(paint_color, [(0, 0, True)], lambda: None, False)
 
         check_stop()
@@ -2265,7 +2269,8 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                     break
             if not probe_changed(middle, before):
                 logger.warning("Color probe: cell 0 stayed %s after painting %s "
-                               "and contrast %s", before, color, contrast)
+                               "and contrast %s (before %s, then %s)",
+                               before, color, contrast, probe["before"], trail)
                 probe["misses"] += 1
                 if probe["misses"] >= PROBE_MAX_MISSES:
                     warn("Color probe stopped: the top-left cell does not change "
@@ -2282,7 +2287,8 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                     break
             else:
                 logger.warning("Color probe: %s left cell 0 unchanged at %s twice; "
-                               "no look recorded", color, after)
+                               "no look recorded (before %s, then %s)",
+                               color, after, probe["before"], trail)
                 probe_finish(after)
                 return
         for _retry in range(PROBE_LOOK_RETRIES):

@@ -2063,6 +2063,34 @@ class ColorProbeTests(unittest.TestCase):
         cell_0 = map_pixel_center(((0, 0), (30, 0), (30, 10), (0, 10)), 0, 0, 3, 1)
         self.assertEqual(backend.painted[cell_0], a)
 
+    def test_an_interrupted_probe_leaves_cell_0_wrong_and_the_next_start_paints_it(self):
+        a, b, c, d = (10, 60, 110), (200, 30, 90), (40, 220, 140), (90, 90, 250)
+        stop = threading.Event()
+
+        class PausedMidProbe(ToneMappedBackend):
+            def read_swatch(self, point, settle_ms=0, expected=None, tolerance=0):
+                if len(self.swatch_reads) >= 3:
+                    stop.set()  # Roblox loses focus while the colours are measured
+                return super().read_swatch(point, settle_ms, expected, tolerance)
+
+        backend = PausedMidProbe()
+        state = self.probe_state(4, 1)
+        events = queue.Queue()
+        with tempfile.TemporaryDirectory() as folder:
+            run_paint(state, stripe_image([a, b, c, d]), backend, stop, events,
+                      Path(folder) / "state.json")
+        cell_0 = map_pixel_center(((0, 0), (40, 0), (40, 10), (0, 10)), 0, 0, 4, 1)
+        self.assertEqual(state["status"], "paused")
+        self.assertNotEqual(backend.painted.get(cell_0), a)
+
+        run(stripe_image([a, b, c, d]), state, backend)
+
+        self.assertEqual(state["status"], "finished")
+        self.assertEqual(backend.painted[cell_0], a)
+        quad = ((0, 0), (40, 0), (40, 10), (0, 10))
+        self.assertEqual([backend.painted[map_pixel_center(quad, x, 0, 4, 1)]
+                          for x in range(4)], [a, b, c, d])
+
     def test_probe_cell_is_read_in_the_colour_audit_scan(self):
         a, b, c = (10, 60, 110), (200, 30, 90), (40, 220, 140)
         backend = ToneMappedBackend()
@@ -2248,6 +2276,25 @@ class SlowRenderBackend(ToneMappedBackend):
         if self.clock - painted_at < self.render_ms:
             return tuple(min(255, value + self.lift) for value in (old or (0, 0, 0)))
         return super().read_pixel(x, y)
+
+
+class SlowProbeReadTests(unittest.TestCase):
+    def test_a_late_redraw_of_the_probe_cell_is_not_mistaken_for_a_missed_click(self):
+        # The game redraws the probe cell a little after the usual settle, so
+        # the first read after a click still shows the old colour. That read
+        # must not start the contrast painting that goes with a missed click.
+        a, b, c = (10, 60, 110), (200, 30, 90), (40, 220, 140)
+        backend = SlowRenderBackend(render_ms=AUDIT_SETTLE_MS + 20)
+        state = make_state(3, 1)
+        state["paint_settings"]["color_probe"] = True
+
+        run(stripe_image([a, b, c]), state, backend)
+
+        self.assertEqual(state["status"], "finished")
+        looks = {tuple(k): tuple(v) for k, v in state["color_probe"]}
+        self.assertEqual(looks, {color: tuple(v + backend.lift for v in color)
+                                 for color in (a, b, c)})
+        self.assertEqual(backend.colors, [b, c, a])
 
 
 class EarlyAuditTests(unittest.TestCase):
