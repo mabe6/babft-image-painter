@@ -2091,6 +2091,36 @@ class ColorProbeTests(unittest.TestCase):
         self.assertEqual([backend.painted[map_pixel_center(quad, x, 0, 4, 1)]
                           for x in range(4)], [a, b, c, d])
 
+    def test_a_resume_after_a_paused_restart_keeps_the_looks_already_measured(self):
+        # F7, then a new start that is paused: the restart has begun, so the
+        # next F6 resumes it and only measures the colours still missing.
+        a, b, c, d = (10, 60, 110), (200, 30, 90), (40, 220, 140), (90, 90, 250)
+        stop = threading.Event()
+
+        class PausedMidProbe(ToneMappedBackend):
+            def read_swatch(self, point, settle_ms=0, expected=None, tolerance=0):
+                if len(self.swatch_reads) >= 4:
+                    stop.set()
+                return super().read_swatch(point, settle_ms, expected, tolerance)
+
+        backend = PausedMidProbe()
+        state = self.probe_state(4, 1)
+        state["restart_from_beginning"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            run_paint(state, stripe_image([a, b, c, d]), backend, stop, queue.Queue(),
+                      Path(folder) / "state.json")
+        self.assertEqual(state["status"], "paused")
+        self.assertFalse(state["restart_from_beginning"])
+        measured = len(state["color_probe"])
+        self.assertTrue(0 < measured < 4, measured)
+
+        events = run(stripe_image([a, b, c, d]), state, backend)
+
+        totals = [event["total"] for event in events
+                  if event.get("type") == "color_probe_start"]
+        self.assertEqual(totals, [4 - measured])
+        self.assertEqual(state["status"], "finished")
+
     def test_probe_cell_is_read_in_the_colour_audit_scan(self):
         a, b, c = (10, 60, 110), (200, 30, 90), (40, 220, 140)
         backend = ToneMappedBackend()

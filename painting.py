@@ -2415,6 +2415,9 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                                   if index not in unpainted})
             prepaint_complete = True
             probe["before"] = baseline[0]
+            # The run has begun from the beginning: a pause and resume of it
+            # continues instead of starting over.
+            state["restart_from_beginning"] = False
         if painted:
             plan_index = 0 if prepaint_complete or force_restart else state["next_index"]
             if prepaint_complete:
@@ -2732,6 +2735,8 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             # a drag the game dropped passes them too. Show the checked ones.
             state["next_index"] = min(state["next_index"], len(verified_look))
         logger.info("Paint paused at index=%s: %s", state["next_index"], exc)
+        if probe["measured"]:
+            remember_signatures()  # the resume measures only the missing colours
         save_state(checkpoint_path, state)
         events.put({"type": "stopped", "index": state["next_index"], "message": str(exc)})
     except Exception:

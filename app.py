@@ -1084,7 +1084,8 @@ class PainterApp:
             self.events.put({"type": "worker_done", "index": snapshot["next_index"],
                              "status": snapshot["status"],
                              "learned_pace": snapshot.get("learned_pace"),
-                             "color_probe": snapshot.get("color_probe")})
+                             "color_probe": snapshot.get("color_probe"),
+                             "restart_from_beginning": snapshot.get("restart_from_beginning")})
 
     def _save(self):
         try:
@@ -1237,6 +1238,8 @@ class PainterApp:
             self.cancel_requested = False
         else:
             self.state["status"] = event["status"]
+            if event.get("restart_from_beginning") is not None:
+                self.state["restart_from_beginning"] = bool(event["restart_from_beginning"])
         # What the run learned lives in the worker's copy of the state.
         if event.get("learned_pace"):
             self.state["learned_pace"] = event["learned_pace"]

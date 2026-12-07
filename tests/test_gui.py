@@ -585,6 +585,17 @@ class GuiTests(unittest.TestCase):
         self.assertIn("F6 start (in Roblox)", message)
         self.assertNotIn("F6 pause", message)
 
+    def test_a_run_that_began_from_the_beginning_is_resumed_not_restarted(self):
+        # F7 sets the flag; once a run has begun from the beginning (and was
+        # paused or finished) the next F6 continues instead of starting over.
+        self.app.state.update(columns=2, rows=2, image_path="sample.png", status="running",
+                              restart_from_beginning=True)
+        self.app.running_event.set()
+        self.app.run_started = time.monotonic()
+        self.app._handle_event({"type": "worker_done", "index": 2, "status": "paused",
+                                "restart_from_beginning": False})
+        self.assertFalse(self.app.state["restart_from_beginning"])
+
     def test_the_progress_overlay_grows_with_long_messages(self):
         self.app.overlay.show("short")
         self.assertEqual(self.app.overlay.size, (420, 72))
