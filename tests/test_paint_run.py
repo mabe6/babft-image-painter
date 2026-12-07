@@ -2175,6 +2175,35 @@ class ColorProbeTests(unittest.TestCase):
         self.assertTrue(set(points[1:]).isdisjoint(painted), painted)
         self.assertEqual(state["status"], "finished")
 
+    def test_a_darker_game_than_the_saved_looks_widens_the_range_for_the_next_colours(self):
+        # The saved looks come from a game that darkened colours by 5; now it
+        # darkens them by 24. The first colour measured shows that, and the
+        # colours after it must be judged with the wider range instead of
+        # being painted again one after the other.
+        class Darkened(FakeBackend):
+            def read_pixel(self, x, y):
+                painted = self.painted.get((x, y), (0, 0, 0))
+                return tuple(max(0, value - 24) for value in painted)
+
+        a, b, c = (90, 120, 160), (200, 130, 90), (140, 220, 100)
+        colors = [a, b, b, c, c, a]
+        backend = Darkened()
+        state = self.probe_state(6, 1)
+        state["restart_from_beginning"] = True
+        state["color_probe"] = [[list(color), [v - 5 for v in color]] for color in (a, b, c)]
+        quad = ((0, 0), (60, 0), (60, 10), (0, 10))
+        points = [map_pixel_center(quad, x, 0, 6, 1) for x in range(6)]
+        for point, color in zip(points, colors):
+            backend.painted[point] = color
+
+        run(stripe_image(colors), state, backend)
+
+        painted = {point for kind, point in backend.events if kind == "paint"}
+        # The first colour measured (b) had to prove the range and is painted
+        # again; the cells of the colours after it already show their look.
+        self.assertTrue(painted.isdisjoint(points[3:]), painted)
+        self.assertEqual(state["status"], "finished")
+
     def test_a_look_that_arrives_late_after_the_contrast_is_recorded_as_the_colours_look(self):
         # The first paint of the colour shows up only after the next paint, and
         # the contrast paint after it never lands. The cell then shows the

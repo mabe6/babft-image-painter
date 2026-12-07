@@ -2451,14 +2451,15 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 look known so far (saved by earlier runs, measured in this
                 one). The game may darken colours far more than the built-in
                 range assumes; it is only ever widened."""
-                known = {**saved_looks, **measured_signatures}
-                if shift_cache.get("size") != len(known):
+                # One more look is measured per probed colour (also one that
+                # an earlier run saved), so the count says when to redo it.
+                if shift_cache.get("size") != len(measured_signatures):
                     low, high = [-PROBE_LOOK_DROP] * 3, [PROBE_LOOK_LIFT] * 3
-                    for typed, look in known.items():
+                    for typed, look in {**saved_looks, **measured_signatures}.items():
                         for c in range(3):
                             low[c] = min(low[c], look[c] - typed[c])
                             high[c] = max(high[c], look[c] - typed[c])
-                    shift_cache.update(size=len(known), low=low, high=high)
+                    shift_cache.update(size=len(measured_signatures), low=low, high=high)
                 return shift_cache["low"], shift_cache["high"]
 
             def maybe_done(index):
