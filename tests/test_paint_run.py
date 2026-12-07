@@ -2117,6 +2117,34 @@ class ColorProbeTests(unittest.TestCase):
         looks = {tuple(k): tuple(v) for k, v in state["color_probe"]}
         self.assertEqual(looks[dark], (50, 50, 50))
 
+    def test_a_finished_canvas_is_not_repainted_when_the_game_darkens_colours_a_lot(self):
+        # Every typed RGB shows 24 darker, so a correctly painted cell is far
+        # from its colour. The saved looks of the last run say so: cells that
+        # already show their look must be kept, not painted again as if the
+        # canvas were blank.
+        class Darkened(FakeBackend):
+            def read_pixel(self, x, y):
+                painted = self.painted.get((x, y), (0, 0, 0))
+                return tuple(max(0, value - 24) for value in painted)
+
+        a, b, c = (90, 120, 160), (200, 130, 90), (140, 220, 100)
+        colors = [a, b, c, a, b, c]
+        backend = Darkened()
+        state = self.probe_state(6, 1)
+        state["restart_from_beginning"] = True
+        state["color_probe"] = [[list(a), [v - 24 for v in a]]]
+        quad = ((0, 0), (60, 0), (60, 10), (0, 10))
+        points = [map_pixel_center(quad, x, 0, 6, 1) for x in range(6)]
+        for point, color in zip(points, colors):
+            backend.painted[point] = color
+
+        run(stripe_image(colors), state, backend)
+
+        painted = [point for kind, point in backend.events if kind == "paint"]
+        # Only the probe cell (cell 0) is touched.
+        self.assertTrue(set(points[1:]).isdisjoint(painted), painted)
+        self.assertEqual(state["status"], "finished")
+
     def test_probe_proves_the_click_when_two_colors_look_the_same(self):
         light, lighter = (240, 240, 240), (250, 250, 250)
         backend = ToneMappedBackend()

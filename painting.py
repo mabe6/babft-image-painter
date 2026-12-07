@@ -2358,6 +2358,9 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         can_scan = getattr(backend, "read_cells", None) is not None
         painted = force_restart or state["next_index"] < total
         to_probe = []
+        # What the game did to colours in earlier runs: a hint for which cells
+        # could already show their colour, never a look to trust.
+        saved_looks = dict(measured_signatures)
         if color_probe_enabled and can_scan and painted:
             # A run from the beginning measures every colour again (game
             # settings may have changed); a resume only measures new colours.
@@ -2429,6 +2432,23 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
             rank = {group_color: position
                     for position, (group_color, _group) in enumerate(paint_groups)}
 
+            shift_cache = {}
+
+            def look_shift():
+                """Lowest and highest (look - typed) per channel over every
+                look known so far (saved by earlier runs, measured in this
+                one). The game may darken colours far more than the built-in
+                range assumes; it is only ever widened."""
+                known = {**saved_looks, **measured_signatures}
+                if shift_cache.get("size") != len(known):
+                    low, high = [-PROBE_LOOK_DROP] * 3, [PROBE_LOOK_LIFT] * 3
+                    for typed, look in known.items():
+                        for c in range(3):
+                            low[c] = min(low[c], look[c] - typed[c])
+                            high[c] = max(high[c], look[c] - typed[c])
+                    shift_cache.update(size=len(known), low=low, high=high)
+                return shift_cache["low"], shift_cache["high"]
+
             def maybe_done(index):
                 """Could this cell already show its colour? A known look is
                 classified; for a colour not probed yet, any look the tone
@@ -2436,8 +2456,9 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                 pixel, target = baseline[index], intended[index]
                 if target in measured_signatures:
                     return looks_done(index, pixel)
-                return all(target[c] - PROBE_LOOK_DROP - color_tolerance <= pixel[c]
-                           <= min(255, target[c] + PROBE_LOOK_LIFT) + color_tolerance
+                low, high = look_shift()
+                return all(target[c] + low[c] - color_tolerance <= pixel[c]
+                           <= min(255, target[c] + high[c]) + color_tolerance
                            for c in range(3))
 
             # Cells a bridge may cross: still to be painted by their own
@@ -2494,6 +2515,18 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
                         index for index in indices
                         if index != 0 and index not in prepaint_good
                         and looks_done(index, baseline[index])}
+                    if not merged_probe:
+                        redo = [index for index in indices
+                                if index != 0 and index not in prepaint_good
+                                and index not in newly_done]
+                        if redo:
+                            look = measured_signatures.get(color)
+                            logger.info(
+                                "Colour %s: %s of %s cells already show it; %s to paint "
+                                "(tolerance %s, look %s): %s", color, len(newly_done),
+                                len(indices), len(redo), _skip_tolerance(look, color_tolerance),
+                                look, "; ".join(f"#{index} reads {tuple(baseline[index])}"
+                                                for index in redo[:5]))
                 else:
                     newly_done = set()
                 if probing and intended[0] == color and probe["cell0"] is not None:
