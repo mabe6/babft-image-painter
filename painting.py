@@ -2042,10 +2042,22 @@ def run_paint(state: dict, image, backend, stop_requested: threading.Event,
         (which then sees that neighbour) calls the cell done. The corners cover
         the whole cell. Cells next to a cell that was meant to stay unpainted
         are skipped: their corners can legitimately show the pre-paint colour.
+        So are cells whose colour looks like the pre-paint colour.
         """
         if baseline is None or cell_px < 3:
             return {}
         corner = max(1, round(cell_px * 0.45))
+
+        def indistinct(index):
+            # A colour that looks like the bare canvas shows no difference
+            # between painted and unpainted, so its corners prove nothing.
+            target = intended[index]
+            if target is None:
+                return False
+            return _within(measured_signatures.get(target) or target,
+                           baseline[index], color_tolerance)
+
+        indices = [index for index in indices if not indistinct(index)]
 
         def around(index):
             column, row = index % width, index // width

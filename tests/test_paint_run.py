@@ -1319,6 +1319,18 @@ class PaintRunTests(unittest.TestCase):
                  if p != target and abs(p[0] - target[0]) <= 4 and abs(p[1] - target[1]) <= 4]
         self.assertTrue(aimed)
 
+    def test_final_check_ignores_a_dark_cell_whose_look_matches_the_canvas(self):
+        # A correctly painted dark colour reads within the tolerance of the
+        # bare canvas, so its corners cannot show whether it was painted.
+        color = (10, 10, 10)
+        state = make_state(10, 1)
+        state["color_probe"] = [[list(color), list(color)]]
+        backend = FakeBackend()
+        events = run(Image.new("RGB", (10, 1), color), state, backend)
+        done = [e for e in events if e["type"] == "audit_done"][-1]
+        self.assertEqual((done["flagged"], done["fixed"], done["remaining"]), (0, 0, 0))
+        self.assertFalse([e for e in events if e["type"] == "audit_fix"])
+
     def test_repair_paints_only_the_flagged_cell_not_its_correct_neighbours(self):
         color = (60, 90, 120)
         points = [map_pixel_center(((0, 0), (100, 0), (100, 10), (0, 10)), x, 0, 10, 1)
