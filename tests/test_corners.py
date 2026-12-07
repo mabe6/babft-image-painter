@@ -105,6 +105,17 @@ class RefineCornersTests(unittest.TestCase):
                              grabber(image))
         self.check(fix, truth)
 
+    def test_scenery_edge_well_outside_the_canvas_is_not_taken_for_it(self):
+        # A pale wall ends 17 px left of the canvas along most of its height:
+        # a line nearly as well supported as the canvas edge, but not the edge.
+        truth = corners_of(self.box)
+        image = scene(self.box)
+        left, top, right, bottom = self.box
+        ImageDraw.Draw(image).rectangle(
+            [left - 80, top, left - 18, top + int(0.8 * (bottom - top))], fill=(190, 210, 230))
+        fix = refine_corners(truth, grabber(image))
+        self.check(fix, truth)
+
     def test_nothing_changes_without_a_clear_edge(self):
         flat = Image.new("RGB", SCREEN, (30, 90, 140))
         with self.assertRaises(CornerError) as caught:

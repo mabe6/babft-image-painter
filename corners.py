@@ -30,6 +30,9 @@ NEAR_PX = 2
 # Of the trial lines, those on which at least this share of the best line's
 # readings lie compete; the outermost of them is the canvas edge.
 NEARLY_BEST = 0.85
+# ...but only if it lies at most this far (px) outside the best line: painted
+# cells sit a cell or two behind the border, scenery further out is not the canvas.
+OUTER_PX = 12
 # A reading this far (px) from the fitted line is dropped.
 INLIER_PX = 1.5
 # Share of the readings that must agree for an edge to count as found.
@@ -125,7 +128,8 @@ def _best_line(samples, search):
     edge at position ``f`` along it. Weak steps are fine; what counts is that
     they line up from one end of the edge to the other. Of the lines with
     nearly as much support as the best one the outermost wins, because
-    whatever is painted inside the canvas lies deeper than its edge. Returns
+    whatever is painted inside the canvas lies deeper than its edge (within
+    OUTER_PX of the best line, so scenery further out cannot win). Returns
     ``(a, b, agreeing)``.
     """
     near = [(f, {p for o in offsets
@@ -133,8 +137,10 @@ def _best_line(samples, search):
             for f, offsets in samples]
     lines = [(sum(round(a + b * f) in hit for f, hit in near), a + b / 2, a, b)
              for a in range(-search, search + 1) for b in range(-search, search + 1)]
-    best = max(line[0] for line in lines)
-    _, _, a, b = min((line for line in lines if line[0] >= NEARLY_BEST * best),
+    best_line = max(lines, key=lambda line: line[0])
+    best = best_line[0]
+    _, _, a, b = min((line for line in lines
+                      if line[0] >= NEARLY_BEST * best and line[1] >= best_line[1] - OUTER_PX),
                      key=lambda line: (line[1], -line[0]))
     agreeing = 0
     for _ in range(3):  # re-centre on the candidates actually found near the line
